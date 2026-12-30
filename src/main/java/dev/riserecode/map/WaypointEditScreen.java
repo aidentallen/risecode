@@ -63,7 +63,7 @@ public final class WaypointEditScreen extends Screen {
             maps.waypoints().put(p);maps.saveWaypoints();error="";validationOwner=-1;onClose();
         }catch(IllegalArgumentException|IllegalStateException invalid){validationOwner=-1;error=invalid.getMessage();minecraft.getNarrator().saySystemNow(error);}
     }
-    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float d){dev.riserecode.ui.menu.MenuBackdrop.draw(g);}
+    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float d){g.fill(0,0,width,height,0xB30F1115);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
         super.extractRenderState(g,mx,my,d);double scale=dev.riserecode.ui.theme.Theme.number("Font Scale",1);
         dev.riserecode.ui.menu.ScreenText.draw(g,font,title.getString(),12,8,Math.min(1.1,12/(9*scale)),0xFFFFFFFF);

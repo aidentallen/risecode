@@ -15,7 +15,7 @@ public final class BlockListControl extends UIComponent {
     @Override public void render(GuiGraphicsExtractor graphics, Font font, double mouseX, double mouseY, double seconds, double opacity) {
         keyboard(graphics, opacity, () -> setting.getName() + ", block list, " + setting.getValue().size() + " selected", () -> mouseClicked(x+width/2,y+height/2,0), null);
         double amount = updateHover(mouseX, mouseY, seconds);
-        RenderUtil.text(graphics, font, "Blocks: " + setting.getValue().size() + " selected  ›", x + amount, y + 4, 0.88, Theme.opacity(Theme.TEXT, opacity));
+        RenderUtil.text(graphics, font, setting.getName() + ": " + setting.getValue().size() + " selected  ›", x + amount, y + 4, 0.88, Theme.opacity(Theme.TEXT, opacity));
     }
     @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button != 0 || !contains(mouseX, mouseY)) { return false; }

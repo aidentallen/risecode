@@ -49,7 +49,7 @@ public final class WaypointScreen extends Screen implements dev.riserecode.ui.co
         current.clear();for(var p:points){current.put(p.id(),p);rows.addAll(cache.computeIfAbsent(p.id(),this::makeActions));}cache.keySet().retainAll(current.keySet());
         revision=maps.waypoints().revision();
     }
-    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float delta){dev.riserecode.ui.menu.MenuBackdrop.draw(g);}
+    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float delta){g.fill(0,0,width,height,0xB30F1115);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         navigation.begin(); try {
         if(revision!=maps.waypoints().revision()){rebuild();}long now=System.nanoTime();double dt=last==0?.016:Math.min(.1,(now-last)*1e-9);last=now;

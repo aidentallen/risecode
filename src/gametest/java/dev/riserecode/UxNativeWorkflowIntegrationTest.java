@@ -44,7 +44,7 @@ public final class UxNativeWorkflowIntegrationTest {
         for(int[] size:new int[][]{{960,720,3},{1440,900,3},{1920,1080,2}}){c.getInput().resizeWindow(size[0],size[1]);c.runOnClient(mc->{mc.options.guiScale().set(size[2]);number("Font Scale",size[2]==3?2:1);mc.gui.setScreen(new OptionsScreen(new TitleScreen(),mc.options,false));});c.waitTicks(5);nativeBounds(c,"Options "+size[0]);c.takeScreenshot("ux9-native-options-"+size[0]);press(c,"Done");c.runOnClient(mc->check(mc.gui.screen() instanceof TitleScreen,"Native Options Done returns to caller"));}
         c.getInput().resizeWindow(960,720);c.runOnClient(mc->{mc.options.guiScale().set(3);number("Font Scale",2);mc.gui.setScreen(new JoinMultiplayerScreen(new TitleScreen()));});c.waitTicks(8);nativeBounds(c,"Multiplayer");c.takeScreenshot("ux9-native-multiplayer");key(c,256);c.runOnClient(mc->check(mc.gui.screen() instanceof TitleScreen,"Multiplayer Escape returns to caller without connection"));
         pageFailure(c,false,"title");pageEntrance(c);
-        c.runOnClient(mc->{var map=new WorldMapScreen(mc.gui.screen(),Client.INSTANCE.getMaps());check(map.helpText().contains("Offline:")&&!map.helpText().contains("Connected: Add"),"Offline map Help explains unavailable Add");mc.gui.setScreen(map);});c.waitTicks(4);press(c,"Help");c.runOnClient(mc->check(((InfoScreen)mc.gui.screen()).text().contains("Offline:"),"Visible keyboard Help opens offline guide"));key(c,256);key(c,256);
+        c.runOnClient(mc->{var map=new WorldMapScreen(mc.gui.screen(),Client.INSTANCE.getMaps());check(map.helpText().contains("Offline:")&&!map.helpText().contains("Connected:"),"Offline map Help explains unavailable Add");mc.gui.setScreen(map);});c.waitTicks(4);key(c,256);
         try(var world=c.worldBuilder().create()){
             world.getConnection().waitForChunksRender();world.getServer().runOnServer(server->{check(server.getPlayerList().getPlayers().stream().allMatch(p->((net.minecraft.client.server.IntegratedServer)server).isSingleplayerOwner(p.nameAndId())),"Disposable world has only its owner");CameraFovClientTest.ownerOnlyShutdown=true;});
             world.getServer().runCommand("gamemode creative @a");world.getServer().runCommand("time set noon");world.getServer().runCommand("weather clear");c.waitFor(mc->Client.INSTANCE.getMaps().ready(),600);
@@ -84,24 +84,36 @@ public final class UxNativeWorkflowIntegrationTest {
         c.runOnClient(mc->{var e=(HudEditorScreen)mc.gui.screen();e.getSelected().layout().position(.4,.4);callback(mc,262,2,1);callback(mc,262,2,0);check(Math.abs((e.getSelected().layout().x()-.4)*e.width-1)<.001,"Ctrl arrow remains one-pixel movement");});c.takeScreenshot("ux9-hud-both-modifier-sides");key(c,256);c.runOnClient(mc->{check(mc.gui.screen() instanceof PauseScreen,"HUD Escape returns after modifier use");((BooleanSetting)Client.INSTANCE.getThemeManager().getSetting("Reduced Motion")).setValue(true);});
     }
     private static double[] view(WorldMapScreen map){return new double[]{(double)field(map,"centerX"),(double)field(map,"centerZ"),(double)field(map,"zoom")};}
+    /** Only the world map part, on its own world. */
+    public static void runMap(ClientGameTestContext c){
+        c.waitFor(mc->Client.INSTANCE.isInitialized()&&Client.INSTANCE.resourcesReady()&&mc.gui.overlay()==null,1200);
+        c.runOnClient(mc->{Client.INSTANCE.getModuleManager().disableAll();Client.INSTANCE.getThemeManager().reset();((BooleanSetting)Client.INSTANCE.getThemeManager().getSetting("Reduced Motion")).setValue(true);});
+        try(var world=c.worldBuilder().create()){
+            world.getConnection().waitForChunksRender();c.waitFor(mc->Client.INSTANCE.getMaps().ready(),600);
+            for(boolean compact:new boolean[]{true,false}){c.getInput().resizeWindow(compact?960:1600,compact?720:1000);c.runOnClient(mc->{mc.options.guiScale().set(compact?3:2);number("Font Scale",compact?2:1);});mapJourney(c,compact);}
+            c.runOnClient(mc->mc.gui.setScreen(null));
+        }
+        Client.INSTANCE.getLogger().info("World map keyboard checks passed: {}",checks);
+    }
     private static void mapJourney(ClientGameTestContext c,boolean compact){
         c.runOnClient(mc->mc.gui.setScreen(new WorldMapScreen(new PauseScreen(true),Client.INSTANCE.getMaps())));
         c.waitTicks(6);
         var map=c.computeOnClient(mc->(WorldMapScreen)mc.gui.screen());
         double[] before=c.computeOnClient(mc->view(map));
-        mapLayout(c,map);press(c,"Panel");c.waitTicks(2);mapLayout(c,map);c.takeScreenshot("ux9-map-panel-"+compact);press(c,"Fullscreen");c.waitTicks(2);
-        press(c,"Help");
         c.runOnClient(mc->{
-            String help=((InfoScreen)mc.gui.screen()).text();
-            check(help.contains("Arrows: pan")&&help.contains("Connected: Add")&&help.contains("Cancel leaves"),"Map Help teaches connected keyboard creation and cancellation");
+            var labels=((KeyboardNavigation)field(map,"navigation")).labels();
+            for(String tool:List.of("Center","Waypoints","Go to","Chunk grid","Settings","Close","Layer:")){check(labels.stream().anyMatch(label->label.startsWith(tool)),"Map tool is reachable by keyboard: "+tool+" in "+labels);}
+            check(map.helpText().contains("Arrows or drag: pan")&&map.helpText().contains("Connected:")&&map.helpText().contains("Cancel leaves"),"Map help teaches connected keyboard creation and cancellation");
         });
-        key(c,256);key(c,262);key(c,61);
-        c.runOnClient(mc->check((double)field(map,"targetX")>before[0]&&(double)field(map,"targetZoom")>before[2],"Native arrow and plus explore the map"));
+        c.getInput().holdKeyFor(262,6);key(c,61);
+        c.runOnClient(mc->{check((double)field(map,"targetX")>before[0],"Held arrow pans the map: "+before[0]+" to "+field(map,"targetX")+", focus "+mc.gui.screen().getFocused());check((double)field(map,"targetZoom")>before[2],"Plus zooms the map: "+before[2]+" to "+field(map,"targetZoom"));});
         c.waitTicks(4);
-        double[] explored=c.computeOnClient(mc->view(map));
+        if(!c.computeOnClient(mc->(boolean)field(map,"sideOpen"))){press(c,"Waypoints");}
         int count=Client.INSTANCE.getMaps().waypoints().all().size();
-        press(c,"Add");
-        c.runOnClient(mc->check(mc.gui.screen() instanceof WaypointEditScreen&&Client.INSTANCE.getMaps().waypoints().all().size()==count,"Add opens uncommitted destination at viewed center"));
+        press(c,"Add here");
+        c.runOnClient(mc->check(mc.gui.screen() instanceof WaypointEditScreen&&Client.INSTANCE.getMaps().waypoints().all().size()==count,"Add opens an unsaved waypoint"));
+        key(c,256);c.runOnClient(mc->check(mc.gui.screen()==map&&Client.INSTANCE.getMaps().waypoints().all().size()==count,"Cancel returns to the map without a stray waypoint"));
+        press(c,"Add here");
         c.runOnClient(mc->check(focused(mc).equals("Name"),"Keyboard Add starts on the waypoint Name field"));focus(c,"Name");replace(c,"");press(c,"Save");
         c.runOnClient(mc->{
             check(mc.gui.screen() instanceof WaypointEditScreen&&Client.INSTANCE.getMaps().waypoints().all().size()==count,"Invalid empty name stays editable without adding waypoint");
@@ -115,31 +127,15 @@ public final class UxNativeWorkflowIntegrationTest {
         replace(c,"42");press(c,"Save");
         c.runOnClient(mc->check(mc.gui.screen()==map&&Client.INSTANCE.getMaps().waypoints().all().size()==count+1,"Keyboard correction saves waypoint and returns to same map"));
         c.takeScreenshot("ux9-map-created-"+compact);
-        press(c,"Waypoints");press(c,name+", edit waypoint");
+        press(c,name+", waypoint actions");press(c,"Edit waypoint");
         focus(c,"Name");replace(c,name+" renamed");press(c,"Save");
-        c.runOnClient(mc->check(focused(mc).startsWith(name+" renamed"),"Waypoint edit returns focus to same renamed destination"));
-        press(c,name+" renamed, delete waypoint");key(c,256);
-        c.runOnClient(mc->check(Client.INSTANCE.getMaps().waypoints().all().size()==count+1,"Escape cancels waypoint deletion"));
-        press(c,name+" renamed, delete waypoint");press(c,"Yes");
-        c.runOnClient(mc->check(Client.INSTANCE.getMaps().waypoints().all().size()==count,"Confirmed deletion removes only created destination"));
-        press(c,"Done");
-        c.runOnClient(mc->{
-            double[] current=view(map);
-            check(mc.gui.screen()==map&&Math.abs(current[0]-explored[0])<.001&&Math.abs(current[2]-explored[2])<.001,"Help and waypoint workflows retain explored map view");
-        });
+        c.runOnClient(mc->check(mc.gui.screen()==map&&Client.INSTANCE.getMaps().waypoints().all().stream().anyMatch(p->p.name().equals(name+" renamed")),"Keyboard edit renames the waypoint"));
+        press(c,name+" renamed, waypoint actions");c.takeScreenshot("ux9-map-menu-"+compact);key(c,256);
+        c.runOnClient(mc->check(mc.gui.screen()==map&&Client.INSTANCE.getMaps().waypoints().all().size()==count+1,"Escape closes only the action menu"));
+        press(c,name+" renamed, waypoint actions");press(c,"Delete waypoint");
+        c.runOnClient(mc->check(Client.INSTANCE.getMaps().waypoints().all().size()==count,"Keyboard deletion removes only the created destination"));
         key(c,256);
         c.runOnClient(mc->check(mc.gui.screen() instanceof PauseScreen,"Map Escape returns to caller after complete journey"));
-    }
-    private static void mapLayout(ClientGameTestContext c,WorldMapScreen map){
-        c.runOnClient(mc->{
-            var gear=map.children().stream().filter(PageGear.class::isInstance).map(PageGear.class::cast).findFirst().orElseThrow();
-            double bottom=(double)field(map,"y")+(double)field(map,"h")-ScreenText.lineHeight(.65)*2-8;
-            for(Object value:(List<?>)field(map,"buttons")){
-                var b=((ActionButton)value).getBounds();
-                boolean gearOverlap=b.x()<gear.getX()+gear.getWidth()&&b.x()+b.width()>gear.getX()&&b.y()<gear.getY()+gear.getHeight()&&b.y()+b.height()>gear.getY();
-                check(b.x()>=0&&b.x()+b.width()<=map.width&&b.y()>=0&&b.y()+b.height()<=bottom&&!gearOverlap,"Measured map toolbar stays above footer and outside gear: "+((ActionButton)value).label());
-            }
-        });
     }
     private static void openChest(ClientGameTestContext c,TestSingleplayerContext world){c.runOnClient(mc->mc.gui.setScreen(null));world.getServer().runOnServer(server->{var p=server.getPlayerList().getPlayers().getFirst();p.openMenu(new net.minecraft.world.SimpleMenuProvider((id,inv,player)->net.minecraft.world.inventory.ChestMenu.threeRows(id,inv,new net.minecraft.world.SimpleContainer(27)),Component.literal("UX native chest")));p.containerMenu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND,3));p.containerMenu.broadcastChanges();});c.waitFor(mc->mc.gui.screen() instanceof AbstractContainerScreen<?> && mc.player.containerMenu.getCarried().getCount()==3,200);c.waitTicks(3);}
 }

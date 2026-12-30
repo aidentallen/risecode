@@ -26,6 +26,7 @@ public final class SettingControls {
         controls.register(DoubleSetting.class, (s, c) -> new Control(new Slider(s, c), 24));
         controls.register(EnumSetting.class, SettingControls::enumControl);
         controls.register(BlockListSetting.class, (s, c) -> new Control(new BlockListControl(s, c), 20));
+        controls.register(KeySetting.class, (s, c) -> new Control(new KeyControl(s, c), KeyControl.HEIGHT));
         controls.register(ColorSetting.class, (s, c) -> new Control(new ColorPicker(s, c, true), 22));
         return controls;
     }

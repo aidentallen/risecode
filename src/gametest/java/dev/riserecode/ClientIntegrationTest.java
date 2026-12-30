@@ -58,6 +58,8 @@ public final class ClientIntegrationTest implements FabricClientGameTest {
             return;
         }
         if(Boolean.getBoolean("riserecode.baseFinderOnly")){BaseFinderIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.mapOnly")){MapIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.maceOnly")){MaceIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.seedCrackerOnly")){SeedCrackerIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.glassOnly")){GlassIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.reviewBbeOnly")){ReviewBbeIntegrationTest.run(context);return;}
@@ -73,6 +75,7 @@ public final class ClientIntegrationTest implements FabricClientGameTest {
         if(Boolean.getBoolean("riserecode.uxTooltipOnly")){UxTooltipIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.uxInteractiveOnly")){UxInteractiveReviewTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.uxPolishOnly")){UxPolishIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxMapOnly")){UxNativeWorkflowIntegrationTest.runMap(context);return;}
         if(Boolean.getBoolean("riserecode.uxNativeOnly")){UxNativeWorkflowIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.uxRefinementOnly")){UxRefinementIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.uxPerformanceOnly")){UxPerformanceTest.run(context);return;}
