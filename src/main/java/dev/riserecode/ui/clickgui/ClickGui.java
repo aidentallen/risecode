@@ -46,10 +46,20 @@ public final class ClickGui extends Screen {
     private final dev.riserecode.ui.component.ClientSettingsPopup settingsPopup=new dev.riserecode.ui.component.ClientSettingsPopup(this);
     public dev.riserecode.ui.component.ClientSettingsPopup getSettingsPopup(){return settingsPopup;}
     private final TextField field = new TextField(this::placeholder);
+    private final ActionButton clearSearch = new ActionButton("Clear", () -> { field.setValue(""); field.setFocused(true); });
     private final ToggleSwitch hudToggle;
     private final ActionButton editHud = new ActionButton("Edit HUD", () -> Client.INSTANCE.openHudEditor());
     private final Runnable saveChanges;
+    private final ActionButton noticeButton=new ActionButton(()->this.message.isEmpty()?"i":"!",()->minecraft.gui.setScreen(new dev.riserecode.ui.menu.InfoScreen(this,"Client messages",this.message.isEmpty()?"No recent messages.":this.message))).accessibleLabel(()->"Client messages, "+(this.message.isEmpty()?"no recent messages":this.message));
+    public UIComponent.Bounds getNoticeBounds(){return noticeButton.getBounds();}
+    public void showNotice(String text){notice(text);}
+    private final java.util.ArrayDeque<KeyEvent> entranceKeys=new java.util.ArrayDeque<>();
+    private void finishEntranceKeys(){while(!entranceKeys.isEmpty()&&!closing&&minecraft.gui.screen()==this){Page before=page;keyboardNavigation.key(entranceKeys.removeFirst());if(minecraft.gui.screen()!=this){entranceKeys.clear();break;}if(page!=before){opening.reset(1);pageFade.reset(1);break;}}}
+    private String restoredClient="",restoredAppearance="";
+    private double messageTime;
+    private final Animation feedback=Animation.ui(ThemeManager.Channel.HOVER,0,.18,MathUtil.Easing.OUT_QUART);
     private final List<ActionButton> actions = new ArrayList<>();
+    private final java.util.Map<String,ActionButton> friendInspect=new java.util.HashMap<>(),friendRemove=new java.util.HashMap<>();
     private net.minecraft.client.KeyMapping listeningKey;
     private final Animation opening = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.OPENING, 0, 0.26, MathUtil.Easing.OUT_QUART);
     private final Animation canvasZoom = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.NAVIGATION, 1, 0.24, MathUtil.Easing.OUT_QUART);
@@ -57,7 +67,6 @@ public final class ClickGui extends Screen {
     private final Animation positionX = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.DRAGGING, 0, 0.12, MathUtil.Easing.OUT_QUART);
     private final Animation positionY = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.DRAGGING, 0, 0.12, MathUtil.Easing.OUT_QUART);
     private final Animation utilityScroll = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.SCROLLING, 0, 0.18, MathUtil.Easing.OUT_QUART);
-    private final Animation feedback = Animation.ui(dev.riserecode.ui.theme.ThemeManager.Channel.NAVIGATION, 0, 0.18, MathUtil.Easing.IN_OUT_CUBIC);
     private Screen parent;
     private Page page = Page.SEARCH;
     private UIComponent captured;
@@ -75,11 +84,30 @@ public final class ClickGui extends Screen {
     private final dev.riserecode.ui.component.ResourcesEditor resourcesEditor;
     private final dev.riserecode.ui.component.CosmeticsEditor cosmeticsEditor;
     public dev.riserecode.ui.component.CosmeticsEditor getCosmeticsEditor(){return cosmeticsEditor;}
-    private final ActionButton pageGear=new ActionButton("",()->minecraft.gui.setScreen(new dev.riserecode.ui.menu.PageAppearanceScreen(this,dev.riserecode.ui.menu.MenuTheme.pageId(this)))).icon(Icon.GEAR);
+    private final ActionButton pageGear=new ActionButton("",this::openPageAppearance).icon(Icon.GEAR).accessibleLabel(() -> "Page appearance");
     private dev.riserecode.ui.component.HeaderLayout header;
     private UIComponent.Bounds contentBounds;
     public dev.riserecode.ui.component.HeaderLayout getHeaderLayout() { return header; }
+    private boolean confirmingDraft,choosing;
+    public void suspendForChoice(){choosing=true;dev.riserecode.ui.component.FocusedInput.commit();releaseCapture();dev.riserecode.ui.animation.ButtonFeedback.cancelAll();Client.INSTANCE.getKeybindManager().cancelCapture();}
+    public void resumeFromChoice(){choosing=false;}
+    public void abandonChoice(){choosing=false;removed();}
     private boolean closing;
+    private void openPageAppearance(){minecraft.gui.setScreen(new dev.riserecode.ui.menu.PageAppearanceScreen(this,dev.riserecode.ui.menu.MenuTheme.pageId(this)));}
+    private boolean guardDraft(Runnable leave) {
+        dev.riserecode.ui.component.FocusedInput.commit();
+        boolean dirty = page==Page.COSMETICS ? cosmeticsEditor.isDirty() : page==Page.RESOURCES && resourcesEditor.isDirty();
+        if (!dirty) { return false; }
+        confirmingDraft=true;
+        minecraft.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(discard -> finishDraftConfirmation(discard,leave),Component.literal("Unapplied changes"),Component.literal("Return to apply your changes, or discard them and continue."),Component.literal("Discard and continue"),Component.literal("Keep editing")) {
+            @Override public void onClose(){finishDraftConfirmation(false,leave);}
+        });
+        return true;
+    }
+    private void finishDraftConfirmation(boolean discard,Runnable leave){
+        minecraft.gui.setScreen(this);confirmingDraft=false;
+        if(discard){if(page==Page.COSMETICS){cosmeticsEditor.discard();}else{resourcesEditor.resetDraft();}leave.run();}
+    }
     private boolean dragging;
     private double dragX;
     private final HudRenderer hud;
@@ -97,7 +125,6 @@ public final class ClickGui extends Screen {
     private double canvasHeight;
     private double maxUtilityScroll;
     private long previousFrame;
-    private double messageTime;
     private String message = "";
 
     public ClickGui(ModuleManager modules, HudRenderer hud, Runnable saveChanges) {
@@ -109,8 +136,10 @@ public final class ClickGui extends Screen {
         themeEditor = new ThemeEditor(themes, this::notice);
         resourcesEditor = new dev.riserecode.ui.component.ResourcesEditor(Client.INSTANCE.getResourcesManager(), this::notice);
         cosmeticsEditor = new dev.riserecode.ui.component.CosmeticsEditor(Client.INSTANCE.getCosmetics(), this::notice);
-        searchPanel = new Panel(null, modules, saveChanges);
-        for (Category category : Category.values()) { panels.add(new Panel(category, modules, saveChanges)); }
+        var moduleEditors = new dev.riserecode.ui.component.ModuleEditorServices(themes, Client.INSTANCE.getKeybindManager(),
+                dev.riserecode.ui.component.ModuleEditorRegistry.defaults(net.minecraft.client.Minecraft.getInstance()));
+        searchPanel = new Panel(null, modules, saveChanges, moduleEditors);
+        for (Category category : Category.values()) { panels.add(new Panel(category, modules, saveChanges, moduleEditors)); }
         sidebar = new Sidebar(List.of(
                 new Sidebar.Item("Search", Icon.SEARCH), new Sidebar.Item("Combat", Icon.COMBAT),
                 new Sidebar.Item("Movement", Icon.MOVEMENT), new Sidebar.Item("Player", Icon.PLAYER),
@@ -175,10 +204,15 @@ public final class ClickGui extends Screen {
         if (page == Page.PROFILES || page == Page.FRIENDS) { rebuildActions(); }
     }
     public void selectCategory(Category category) { selectPage(Page.valueOf(category.name())); }
+    private final dev.riserecode.ui.component.KeyboardNavigation keyboardNavigation = new dev.riserecode.ui.component.KeyboardNavigation();
+    public String focusedControlLabel() { return keyboardNavigation.focusedLabel(); }
+    public List<String> accessibleControlLabels() { return keyboardNavigation.labels(); }
     public void selectPage(Page next) {
         next = switch (next) { case GAMEPLAY -> Page.COMBAT; case VISUALS -> Page.RENDER; default -> next; };
         if (next == Page.SETTINGS) { sidebar.toggleExpanded(); return; }
         if (closing || next == page) { return; }
+
+        keyboardNavigation.clear();
         Client.INSTANCE.getKeybindManager().cancelCapture();
         if(page==Page.COSMETICS){cosmeticsEditor.discard();}
         dev.riserecode.ui.component.FocusedInput.commit(); releaseCapture(); page = next; sidebar.setSelected(NAVIGATION_PAGES.indexOf(next));
@@ -193,8 +227,8 @@ public final class ClickGui extends Screen {
     public void open(Screen parent) {
         if(!Client.INSTANCE.resourcesReady()||minecraft.gui.overlay()!=null){return;}
         this.parent = parent; closing = false; previousFrame = System.nanoTime(); resourcesEditor.resetDraft();
-        opening.reset(0); opening.animateTo(1); searchPanel.open(); panels.forEach(Panel::open);
-        field.setFocused(page == Page.SEARCH || page == Page.PROFILES || page == Page.FRIENDS);
+        entranceKeys.clear();opening.reset(0); opening.animateTo(1); searchPanel.open(); panels.forEach(Panel::open);
+        field.setFocused(page == Page.SEARCH || settingSearch() || page == Page.PROFILES || page == Page.FRIENDS);
         if (page == Page.RESOURCES) { resourcesEditor.open(); }
         if (page == Page.COSMETICS) { cosmeticsEditor.open(); }
         minecraft.gui.setScreen(this);
@@ -209,7 +243,7 @@ public final class ClickGui extends Screen {
         positionX.reset(windowX); positionY.reset(windowY); layout(); rebuildActions();
     }
     private double fittedScale() {
-        return Math.max(0.01, Math.min(preferredScale * height / 576.0, Math.min((width - 20.0) / windowWidth, (height - 20.0) / windowHeight)));
+        return Math.max(0.01, Math.min(preferredScale, Math.min((width - 20.0) / windowWidth, (height - 20.0) / windowHeight)));
     }
     private void clampOffsets() {
         offsetX = Math.max(-(canvasWidth - windowWidth) / 2 + 8, Math.min((canvasWidth - windowWidth) / 2 - 8, offsetX));
@@ -219,6 +253,8 @@ public final class ClickGui extends Screen {
     private Page layoutPage;
     private boolean layoutGerman;
     private double layoutX,layoutY,layoutWidth,layoutHeight,layoutCanvasWidth,layoutCanvasHeight,layoutShift;
+    public dev.riserecode.ui.component.KeyboardNavigation getKeyboardNavigation(){return keyboardNavigation;}
+    private double sidebarWidth(){if(windowWidth<400&&themes.number("Font Scale")>=1.5){return 56;}return Math.min(windowWidth*.45,107+48*Math.max(0,themes.number("Font Scale")-1));}
     private void layout() {
         double shift=pageShift();long revision=themes.getRevision(),generation=dev.riserecode.ui.font.CustomTextRenderer.generation();
         if(layoutRevision==revision&&layoutFontGeneration==generation&&layoutPage==page&&layoutGerman==Theme.isGerman()
@@ -226,37 +262,41 @@ public final class ClickGui extends Screen {
                 &&layoutCanvasWidth==canvasWidth&&layoutCanvasHeight==canvasHeight&&layoutShift==shift){return;}
         layoutRevision=revision;layoutFontGeneration=generation;layoutPage=page;layoutGerman=Theme.isGerman();
         layoutX=windowX;layoutY=windowY;layoutWidth=windowWidth;layoutHeight=windowHeight;layoutCanvasWidth=canvasWidth;layoutCanvasHeight=canvasHeight;layoutShift=shift;
-        sidebar.setBounds(windowX, windowY, 107, windowHeight-32);
-        settingsPopup.setBounds(windowX+10,windowY+windowHeight-27,87,17);settingsPopup.viewport(canvasWidth,canvasHeight);
+        sidebar.setBounds(windowX, windowY, sidebarWidth(), windowHeight-32);
+        settingsPopup.setBounds(windowX+10,windowY+windowHeight-27,sidebarWidth()-20,17);settingsPopup.viewport(canvasWidth,canvasHeight);
         double pad = themes.number("Content Padding");
-        double left = windowX + 107 + pad, contentWidth = windowWidth - 107 - pad * 2;
-        double rowHeight = dev.riserecode.ui.component.ButtonMetrics.HEIGHT;
+        double left = windowX + sidebarWidth() + pad, contentWidth = windowWidth - sidebarWidth() - pad * 2;
+        double rowHeight = Math.max(dev.riserecode.ui.component.ButtonMetrics.HEIGHT,9*themes.number("Font Scale")+8);
         double actionWidth = page == Page.HUD ? dev.riserecode.ui.component.ButtonMetrics.width(font,"Edit HUD") : 0;
         header = dev.riserecode.ui.component.HeaderLayout.at(left, windowY + pad, contentWidth, rowHeight, actionWidth);
         var label = header.label(); var gear = header.gear();
         field.setBounds(label.x(), label.y(), label.width(), label.height());
         pageGear.setBounds(gear.x(), gear.y(), gear.width(), gear.height());
-        if (header.action() != null) { var action = header.action(); editHud.setBounds(action.x(), action.y(), action.width(), action.height()); }
+        if (header.action() != null) { var action=header.action();editHud.setBounds(action.x(),action.y(),action.width(),action.height()); }
         double bodyY = windowY + pad + rowHeight + pad;
         contentBounds = new UIComponent.Bounds(left, bodyY, contentWidth, Math.max(1, windowY + windowHeight - pad - bodyY));
-        searchPanel.setBounds(left, bodyY, contentWidth, contentBounds.height());
-        for (Panel panel : panels) { panel.setBounds(left, bodyY, contentWidth, contentBounds.height()); }
+        searchPanel.setBounds(left, bodyY, contentWidth, Math.max(1,contentBounds.height()-18));
+        for (Panel panel : panels) { panel.setBounds(left, bodyY, contentWidth, Math.max(1,contentBounds.height()-18)); }
         resourcesEditor.setBounds(left, bodyY + pageShift(), contentWidth, contentBounds.height());
         cosmeticsEditor.setBounds(left, bodyY + pageShift(), contentWidth, contentBounds.height());
-        themeEditor.setBounds(left, bodyY + pageShift(), contentWidth, contentBounds.height());
-        var clientEditor=getClientSettingsEditor();if(clientEditor!=null){clientEditor.setBounds(left,bodyY+pageShift(),contentWidth,contentBounds.height());}
+        themeEditor.setBounds(left, bodyY + pageShift(), contentWidth, Math.max(1,contentBounds.height()-16));
+        var clientEditor=getClientSettingsEditor();if(clientEditor!=null){clientEditor.editor().setQuery(field.getValue());clientEditor.setBounds(left,bodyY+pageShift(),contentWidth,contentBounds.height());}
         hudToggle.setBounds(windowX + 129, windowY + 234, 265, 17);
     }
+    private boolean settingSearch(){return page==Page.APPEARANCE||getClientSettingsEditor()!=null;}
     private String placeholder() {
         return switch (page) {
+            case APPEARANCE -> Theme.isGerman()?"Darstellung durchsuchen...":"Search appearance...";
             case SEARCH -> Theme.label("Start typing to search...");
             case PROFILES -> Theme.isGerman() ? "Profilname eingeben..." : "Enter a profile name...";
             case FRIENDS -> Theme.isGerman() ? "Spielername eingeben..." : "Enter a player name...";
-            case CLIENT_SOUNDS -> "Client Sounds";
-            case DISCORD_ACTIVITY -> "Discord Activity";
-            case GUI_SCALE -> "GUI Scale";
-            case PERFORMANCE -> "Performance";
+            case CLIENT_SOUNDS -> "Search client sounds…";
+            case DISCORD_ACTIVITY -> "Search Discord settings…";
+            case GUI_SCALE -> "Search interface scale…";
+            case PERFORMANCE -> "Search performance…";
             case HUD -> "HUD";
+            case COSMETICS -> "Cosmetics";
+            case RESOURCES -> resourcesEditor.isDirty()?"Resources · Unapplied changes":"Resources";
             case MAP_SETTINGS -> "Map settings";
             default -> Theme.label(page.name().substring(0, 1) + page.name().substring(1).toLowerCase(java.util.Locale.ROOT));
         };
@@ -267,6 +307,7 @@ public final class ClickGui extends Screen {
     }
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        mouseMoved(mouseX,mouseY);
         long now = System.nanoTime(); double seconds = previousFrame == 0 ? 0 : Math.max(0, (now - previousFrame) / 1e9); previousFrame = now;
         windowWidth=themes.number("Window Width"); windowHeight=themes.number("Window Height");
         preferredScale = themes.number("Interface Scale"); canvasZoom.animateTo(fittedScale());
@@ -287,6 +328,7 @@ public final class ClickGui extends Screen {
         graphics.pose().translate((float) (windowX + windowWidth / 2), (float) (windowY + windowHeight / 2));
         graphics.pose().scale((float) scale, (float) scale);
         graphics.pose().translate((float) (-windowX - windowWidth / 2), (float) (-windowY - windowHeight / 2));
+        keyboardNavigation.begin();
         dev.riserecode.ui.render.UiBatch.beginOrdered(graphics);
         try {
             RenderUtil.drawDropShadow(graphics, windowX, windowY, windowWidth, windowHeight, 10,
@@ -296,7 +338,7 @@ public final class ClickGui extends Screen {
             boolean customImage=themes.choice("Background",ThemeManager.Background.class)!=ThemeManager.Background.NONE&&pageAppearance!=null&&!pageAppearance.inherit.getValue()&&pageAppearance.backgroundEnabled(true);
             if(minecraft.level!=null&&!customImage){BlurUtil.drawBox(graphics,windowX,windowY,windowWidth,windowHeight,10,alpha*Theme.number("GUI Blur Opacity",.8));}
             else {dev.riserecode.ui.menu.MenuBackdrop.drawBlur(graphics,windowX,windowY,windowWidth,windowHeight,10,alpha*Theme.number("GUI Blur Opacity",.8));}
-            RenderUtil.drawWindow(graphics, windowX, windowY, windowWidth,windowHeight,alpha*.82);
+            RenderUtil.drawWindow(graphics, windowX, windowY, windowWidth,windowHeight,alpha*.82,sidebarWidth());
             if(dev.riserecode.ui.render.LiquidGlass.enabled()){
                 var label=header.label();
                 RenderUtil.drawSurfaceTransition(graphics,label.x()-3,label.y()-3,windowX+windowWidth-themes.number("Content Padding")-label.x()+6,label.height()+6,10,0,alpha*.8);
@@ -307,7 +349,7 @@ public final class ClickGui extends Screen {
             sidebar.render(graphics, font, pointerX, pointerY, seconds, alpha);
             pageGear.render(graphics, font, pointerX, pointerY, seconds, alpha);
             double contentAlpha = alpha * pageFade.getValue();
-            if (page == Page.SEARCH || page == Page.PROFILES || page == Page.FRIENDS) {
+            if (page == Page.SEARCH || settingSearch() || page == Page.PROFILES || page == Page.FRIENDS) {
                 field.render(graphics, font, pointerX, pointerY, seconds, contentAlpha);
             } else {
                 var label = header.label();
@@ -319,22 +361,28 @@ public final class ClickGui extends Screen {
             Panel panel = getActivePanel();
             if (panel != null) {
                 if (page == Page.SEARCH) { panel.setQuery(field.getValue()); }
+                String help = panel.getVisibleButtons().size() + (Theme.isGerman()?" Module · + Einstellungen · Strg+F Suche":" modules · Left: toggle · Right: settings · Ctrl+F Search");
+                RenderUtil.text(graphics,font,RenderUtil.ellipsize(font,help,contentBounds.width()/.65),contentBounds.x(),contentBounds.y()+contentBounds.height()-10,.65,Theme.opacity(Theme.SECONDARY,contentAlpha));
                 panel.render(graphics, font, closing ? -1e6 : pointerX, closing ? -1e6 : pointerY, seconds, contentAlpha);
-            } else { renderUtility(graphics, pointerX, pointerY, seconds, contentAlpha); }
+            } else { if(getClientSettingsEditor()!=null){getClientSettingsEditor().editor().setQuery(field.getValue());}if(page==Page.APPEARANCE){themeEditor.setQuery(field.getValue());RenderUtil.text(graphics,font,RenderUtil.ellipsize(font,contentBounds.width()<240?(Theme.isGerman()?"Gespeichert":"Auto-saved"):(Theme.isGerman()?"Automatisch gespeichert · Strg+F Suche":"Changes save automatically · Ctrl+F Search"),contentBounds.width()/.7),contentBounds.x(),contentBounds.y()+contentBounds.height()-9,.7,Theme.opacity(Theme.SECONDARY,contentAlpha));} renderUtility(graphics, pointerX, pointerY, seconds, contentAlpha); }
             messageTime = Math.max(0, messageTime - seconds); feedback.animateTo(messageTime > 0 ? 1 : 0);
             double notice = feedback.update(seconds);
             if (notice > 0) {
                 double noticeY = windowY + windowHeight - 30;
-                double noticeWidth = Math.min(292, RenderUtil.textWidth(font, message, false) * 0.8 + 18);
-                RenderUtil.drawDropShadow(graphics, windowX + 119, noticeY, noticeWidth, 21, 5, Theme.opacity(Theme.SHADOW, alpha * notice));
-                RenderUtil.drawRoundedRect(graphics, windowX + 119, noticeY, noticeWidth, 21, 5, Theme.opacity(Theme.SURFACE, alpha * notice));
-                RenderUtil.text(graphics, font, RenderUtil.ellipsize(font, message, (noticeWidth - 18) / 0.8), windowX + 128,
+                double noticeWidth = Math.min(contentBounds.width(), RenderUtil.textWidth(font, message, false) * 0.8 + 18);
+                RenderUtil.drawDropShadow(graphics, contentBounds.x(), noticeY, noticeWidth, 21, 5, Theme.opacity(Theme.SHADOW, alpha * notice));
+                RenderUtil.drawRoundedRect(graphics, contentBounds.x(), noticeY, noticeWidth, 21, 5, Theme.opacity(Theme.SURFACE, alpha * notice));
+                RenderUtil.text(graphics, font, RenderUtil.ellipsize(font, message, (noticeWidth - 18) / 0.8), contentBounds.x()+9,
                         noticeY + 6, 0.8, Theme.opacity(Theme.accent(), alpha * notice));
             }
             settingsPopup.render(graphics,font,pointerX,pointerY,seconds,alpha);
-        } finally { try{dev.riserecode.ui.render.UiBatch.end();}finally{graphics.pose().popMatrix();} }
+        } finally { keyboardNavigation.end(); try{dev.riserecode.ui.render.UiBatch.end();}finally{graphics.pose().popMatrix();} }
+        finishEntranceKeys();
     }
-    private void notice(String text) { message = text; messageTime = 3; }
+    private void notice(String text) {
+        message = text; messageTime=3;
+        if (minecraft != null && minecraft.gui.screen() == this) { minecraft.getNarrator().saySystemNow(text); }
+    }
     private void rebuildActions() {
         actions.clear();
         if (page == Page.SETTINGS) {
@@ -366,6 +414,7 @@ public final class ClickGui extends Screen {
             }));
             for (String profile : Client.INSTANCE.getProfileManager().getProfiles()) {
                 actions.add(new ActionButton("Client: " + profile, () -> { notice("Loading " + profile); Client.INSTANCE.getProfileManager().loadProfileAsync(profile).thenAccept(success -> notice(success ? "Loaded " + profile : "Could not load " + profile)); }));
+                actions.add(new ActionButton("Delete client: " + profile, () -> confirmDeleteProfile(profile)));
             }
             actions.add(new ActionButton("Save appearance profile", () -> {
                 try { notice(themes.saveProfile(field.getValue()) ? "Appearance profile saved" : "Could not save appearance profile"); rebuildActions(); }
@@ -385,6 +434,34 @@ public final class ClickGui extends Screen {
 
         }
     }
+    private void loadClientPreset(String profile){notice("Loading "+profile);Client.INSTANCE.getProfileManager().loadProfileAsync(profile).thenAccept(success->notice(success?"Loaded client profile: "+profile:"Could not load "+profile));}
+    private boolean profileExists(boolean appearance,String name){return appearance?themes.profileExists(name):java.nio.file.Files.isRegularFile(Client.INSTANCE.getProfileManager().getFile(name));}
+    private boolean saveNamedProfile(boolean appearance,String name){boolean replaced=profileExists(appearance,name);boolean result=appearance?themes.saveProfile(name):Client.INSTANCE.getProfileManager().saveProfile(name);if(result){if(appearance&&name.equalsIgnoreCase(restoredAppearance)){restoredAppearance="";}if(!appearance&&name.equals(restoredClient)){restoredClient="";}}notice(result?(replaced?"Replaced ":"Saved ")+(appearance?"appearance: ":"client profile: ")+name+(replaced?" · Restore previous is available in Profiles":""):"Could not save "+name);rebuildActions();return result;}
+    private void requestProfileSave(boolean appearance){dev.riserecode.ui.component.FocusedInput.commit();String name=field.getValue();try{if(profileExists(appearance,name)){minecraft.gui.setScreen(new dev.riserecode.ui.menu.ProfileSaveScreen(this,appearance?"appearance":"client",name,value->profileExists(appearance,value),value->saveNamedProfile(appearance,value)));}else{saveNamedProfile(appearance,name);}}catch(IllegalArgumentException invalid){notice(invalid.getMessage());}}
+    private void confirmRemoveFriend(String name){
+        var manager=Client.INSTANCE.getFriendManager();var friends=manager.getFriends();int index=java.util.stream.IntStream.range(0,friends.size()).filter(i->friends.get(i).name().equals(name)).findFirst().orElse(0);
+        minecraft.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(confirmed->{
+            if(confirmed){manager.remove(name);rebuildActions();notice("Removed friend: "+name);}minecraft.gui.setScreen(this);
+            var remaining=manager.getFriends();Object target=confirmed?(remaining.isEmpty()?actions.getFirst():friendInspect.get(remaining.get(Math.min(index,remaining.size()-1)).name())):friendRemove.get(name);keyboardNavigation.focus(target);
+        },net.minecraft.network.chat.Component.literal("Remove friend?"),net.minecraft.network.chat.Component.literal(name)));
+    }
+    private void confirmDeleteProfile(String name) {
+        var profiles = Client.INSTANCE.getProfileManager();
+        profiles.fingerprintAsync(name).whenCompleteAsync((fingerprint, failure) -> {
+            if (minecraft.gui.screen() != this || page != Page.PROFILES) { return; }
+            if (failure != null || fingerprint.isEmpty()) { notice("Could not read profile for deletion"); return; }
+            minecraft.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(confirmed -> {
+                minecraft.gui.setScreen(this);
+                if (!confirmed) { notice("Profile deletion cancelled"); return; }
+                profiles.deletePrepared(name, fingerprint).whenCompleteAsync((deleted, error) -> {
+                    notice(error == null && Boolean.TRUE.equals(deleted) ? "Deleted " + name + "; backup retained" : "Profile changed or could not be deleted");
+                    rebuildActions();
+                }, minecraft::execute);
+            }, net.minecraft.network.chat.Component.literal("Delete client profile?"),
+                    net.minecraft.network.chat.Component.literal(name + " — current client settings stay active. A backup is retained."),
+                    net.minecraft.network.chat.Component.literal("Delete"), net.minecraft.network.chat.Component.literal("Cancel")));
+        }, minecraft::execute);
+    }
     private void renderUtility(GuiGraphicsExtractor graphics, double mouseX, double mouseY, double seconds, double alpha) {
         double left = contentBounds.x(); double top = contentBounds.y() + pageShift();
         if (getClientSettingsEditor()!=null) {
@@ -401,15 +478,16 @@ public final class ClickGui extends Screen {
             maxUtilityScroll = Math.max(0, buttonsHeight + 25 - contentBounds.height());
             utilityScroll.animateTo(Math.max(0, Math.min(maxUtilityScroll, utilityScroll.getTarget())));
             double scroll = utilityScroll.update(seconds);
+            dev.riserecode.ui.component.KeyboardNavigation.pushScrollRegion(bounds->{double shift=bounds.y()<top?bounds.y()-top:Math.max(0,bounds.y()+bounds.height()-top-contentBounds.height());if(shift!=0){utilityScroll.reset(Math.clamp(utilityScroll.getValue()+shift,0,maxUtilityScroll));}});
             RenderUtil.scissorPush(graphics, left, top, contentBounds.width(), contentBounds.height());
             try {
                 for (int i = 0; i < actions.size(); i++) {
                     var b=buttonPositions.get(i);actions.get(i).setBounds(left+b.x(),top+b.y()-scroll,b.width(),b.height());
                     actions.get(i).render(graphics, font, mouseX, mouseY, seconds, alpha);
                 }
-                String hint = page == Page.PROFILES ? "Select a profile to load it." : page == Page.FRIENDS ? "Select a friend to remove them." : "";
+                String hint = page == Page.PROFILES ? "Select a profile to load it." : page == Page.FRIENDS ? "Inspect a friend by name; use its explicit Remove action." : "";
                 RenderUtil.text(graphics, font, hint, left + 7, top + buttonsHeight - scroll + 5, 0.8, Theme.opacity(Theme.SECONDARY, alpha));
-            } finally { RenderUtil.scissorPop(graphics); }
+            } finally { RenderUtil.scissorPop(graphics);dev.riserecode.ui.component.KeyboardNavigation.popScrollRegion(); }
         }
     }
     private void card(GuiGraphicsExtractor graphics, double x, double y, double w, double h, String title, String description, double alpha) {
@@ -419,10 +497,13 @@ public final class ClickGui extends Screen {
     }
     private double pageShift() { return (1 - pageFade.getValue()) * 5 * Animation.movement(dev.riserecode.ui.theme.ThemeManager.Channel.NAVIGATION); }
     private double windowScale() { return dev.riserecode.ui.animation.PopIn.windowScale("Client",opening.getValue()); }
+    private double lastHelpX=Double.NaN,lastHelpY;
+    @Override public void mouseMoved(double x,double y){if(Double.isNaN(lastHelpX)||Math.hypot(x-lastHelpX,y-lastHelpY)>.5){keyboardNavigation.pointerMoved();}lastHelpX=x;lastHelpY=y;super.mouseMoved(x,y);}
     private double pointerX(double mouseX) { double center = windowX + windowWidth / 2; return center + (mouseX / canvasScale - center) / windowScale(); }
     private double pointerY(double mouseY) { double center = windowY + windowHeight / 2; return center + (mouseY / canvasScale - center) / windowScale(); }
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        keyboardNavigation.pointerPressed(event.x(),event.y());
         if (closing || opening.getValue() < 0.5) { return true; }
         if (event.button() == 0 && !overWindow(event.x(), event.y())) {
             HudRenderer.Box box = hud.boxAt(event.x(), event.y());
@@ -439,8 +520,8 @@ public final class ClickGui extends Screen {
             resizing=true;resizeStartX=event.x()/canvasScale;resizeStartY=event.y()/canvasScale;resizeWidth=windowWidth;resizeHeight=windowHeight;return true;
         }
         if (sidebar.mouseClicked(x, y, event.button())) { return true; }
-        if ((page == Page.SEARCH || page == Page.PROFILES || page == Page.FRIENDS) && field.mouseClicked(x, y, event.button())) { return true; }
-        if (x >= windowX && x < windowX + 107 && y >= windowY && y < windowY + 39 && event.button() == 0) {
+        if ((page == Page.SEARCH || settingSearch() || page == Page.PROFILES || page == Page.FRIENDS) && field.mouseClicked(x, y, event.button())) { return true; }
+        if (x >= windowX && x < windowX + sidebarWidth() && y >= windowY && y < windowY + 39 && event.button() == 0) {
             dragging = true; dragX = event.x() / canvasScale - windowX; dragY = event.y() / canvasScale - windowY; return true;
         }
         Panel panel = getActivePanel();
@@ -522,7 +603,7 @@ public final class ClickGui extends Screen {
         return false;
     }
     @Override
-    public boolean charTyped(CharacterEvent event) { if(settingsPopup.isOpen()){return true;} if (dev.riserecode.ui.component.FocusedInput.character(event)) { return true; }
+    public boolean charTyped(CharacterEvent event) { if(!closing&&dev.riserecode.ui.component.FocusedInput.active()){keyboardNavigation.keyboardUsed();opening.reset(1);pageFade.reset(1);} if(settingsPopup.isOpen()){return true;} if (dev.riserecode.ui.component.FocusedInput.character(event)) { return true; }
         if (closing) { return true; }
         Panel panel = getActivePanel();
         if(getClientSettingsEditor()!=null){return getClientSettingsEditor().charTyped(event);}
@@ -530,6 +611,7 @@ public final class ClickGui extends Screen {
     }
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if(closing){return true;}
         if (dev.riserecode.ui.component.setting.KeyControl.capture(event, () -> { })) { return true; }
         if (listeningKey != null) {
             if (event.key() != 256) {
@@ -538,20 +620,34 @@ public final class ClickGui extends Screen {
             }
             listeningKey = null; return true;
         }
+        boolean navigation=event.key()==258&&!event.hasControlDown()||!dev.riserecode.ui.component.FocusedInput.active()&&(event.isConfirmation()||event.key()==32||event.key()>=262&&event.key()<=265);
+        if(!settingsPopup.isOpen()&&navigation&&(!entranceKeys.isEmpty()||opening.getValue()<.999||pageFade.getValue()<.999)){
+            opening.reset(1);pageFade.reset(1);entranceKeys.addLast(event);return true;
+        }
         if(settingsPopup.keyPressed(event)){return true;}
         if (page == Page.COSMETICS && cosmeticsEditor.keyPressed(event)) { return true; }
         if (page == Page.RESOURCES && resourcesEditor.keyPressed(event)) { return true; }
-        if (dev.riserecode.ui.component.FocusedInput.key(event, minecraft.keyboardHandler::getClipboard, minecraft.keyboardHandler::setClipboard)) { return true; }
-        if (closing) { return true; }
-        if (event.isEscape()) { onClose(); return true; }
-        if (event.hasControlDown() && event.key() == 70) { if (page == Page.RESOURCES) { resourcesEditor.search().setFocused(true); resourcesEditor.search().selectAll(); } else { selectPage(Page.SEARCH); field.setFocused(true); } return true; }
-        if(page==Page.PERFORMANCE&&getClientSettingsEditor().keyPressed(event,minecraft.keyboardHandler::getClipboard,minecraft.keyboardHandler::setClipboard)){return true;}
-        if (!dev.riserecode.ui.component.FocusedInput.active() && (event.key()==262 || event.key()==263)) { if(sidebar.isExpanded() != (event.key()==262)){sidebar.toggleExpanded();} return true; }
-        if (event.key() == 258) {
+        if (!settingsPopup.isOpen() && keyboardNavigation.key(event)) { return true; }
+        if (event.key() == 258 && event.hasControlDown()) {
+            dev.riserecode.ui.component.FocusedInput.commit();
             var keyboardPages=sidebar.keyboardItems().stream().map(NAVIGATION_PAGES::get).toList();
             int current = keyboardPages.indexOf(page) < 0 && event.hasShiftDown() ? 0 : keyboardPages.indexOf(page);
             int next = Math.floorMod(current + (event.hasShiftDown() ? -1 : 1), keyboardPages.size());
             selectPage(keyboardPages.get(next)); sidebar.activateSelected(); dev.riserecode.ui.sound.UiSounds.play(); return true;
+        }
+        if (dev.riserecode.ui.component.FocusedInput.key(event, minecraft.keyboardHandler::getClipboard, minecraft.keyboardHandler::setClipboard)) { return true; }
+        if (closing) { return true; }
+        if (event.isEscape()) { onClose(); return true; }
+        if (event.hasControlDown() && event.key() == 70) { if (page == Page.RESOURCES) { resourcesEditor.focusSearch(); } else { if(!settingSearch()){selectPage(Page.SEARCH);} field.setFocused(true); field.selectAll(); } return true; }
+        if(page==Page.PERFORMANCE&&getClientSettingsEditor().keyPressed(event,minecraft.keyboardHandler::getClipboard,minecraft.keyboardHandler::setClipboard)){return true;}
+        if (!dev.riserecode.ui.component.FocusedInput.active() && (event.key()==262 || event.key()==263)) { if(sidebar.isExpanded() != (event.key()==262)){sidebar.toggleExpanded();} return true; }
+        if(!dev.riserecode.ui.component.FocusedInput.active()&&(event.key()==268||event.key()==269)&&getActivePanel()!=null){getActivePanel().scrollToBoundary(event.key()==269);return true;}
+        if (event.key() == 266 || event.key() == 267) {
+            double amount = event.key() == 266 ? 8 : -8;
+            var activePanel = getActivePanel();
+            if (activePanel != null) { var b = activePanel.getBounds(); activePanel.mouseScrolled(b.centerX(), b.centerY(), amount); }
+            else { mouseScrolled(contentBounds.centerX()*canvasScale, contentBounds.centerY()*canvasScale, 0, amount); }
+            return true;
         }
         if (event.isConfirmation() && (page == Page.PROFILES || page == Page.FRIENDS) && !actions.isEmpty()) {
             var b = actions.getFirst().getBounds(); actions.getFirst().mouseClicked(b.centerX(), b.centerY(), 0); return true;
@@ -566,19 +662,20 @@ public final class ClickGui extends Screen {
     public void toggleVisibility() {
         if (closing) {
             closing = false; opening.animateTo(1);
-            field.setFocused(page == Page.SEARCH || page == Page.PROFILES || page == Page.FRIENDS);
+            field.setFocused(page == Page.SEARCH || settingSearch() || page == Page.PROFILES || page == Page.FRIENDS);
         } else { onClose(); }
     }
     @Override
     public void onClose() {
         dev.riserecode.ui.component.FocusedInput.commit();
         if (closing) { return; }
+
         settingsPopup.close();
         Client.INSTANCE.getKeybindManager().cancelCapture();
         dev.riserecode.ui.animation.ButtonFeedback.cancelAll();releaseCapture(); themeEditor.unfocus(); clientEditors.values().forEach(dev.riserecode.ui.component.ClientSettingsEditor::unfocus); resourcesEditor.discard(); cosmeticsEditor.discard(); themes.save(); closing = true; field.setFocused(false); opening.animateTo(0); persistPreferences(); saveChanges.run();
     }
     @Override
-    public void removed() { listeningKey = null; dev.riserecode.ui.component.setting.KeyControl.cancelCapture(); dev.riserecode.ui.animation.ButtonFeedback.cancelAll(); dev.riserecode.ui.component.FocusedInput.commit(); Client.INSTANCE.getKeybindManager().cancelCapture(); themeEditor.unfocus(); clientEditors.values().forEach(dev.riserecode.ui.component.ClientSettingsEditor::unfocus); resourcesEditor.discard(); cosmeticsEditor.discard(); themes.save(); releaseCapture(); persistPreferences(); saveChanges.run(); }
+    public void removed() { listeningKey = null; dev.riserecode.ui.component.setting.KeyControl.cancelCapture(); if(confirmingDraft||choosing){return;} dev.riserecode.ui.animation.ButtonFeedback.cancelAll(); dev.riserecode.ui.component.FocusedInput.commit(); Client.INSTANCE.getKeybindManager().cancelCapture(); themeEditor.unfocus(); clientEditors.values().forEach(dev.riserecode.ui.component.ClientSettingsEditor::unfocus); resourcesEditor.discard(); cosmeticsEditor.discard(); themes.save(); releaseCapture(); persistPreferences(); saveChanges.run(); }
     @Override
     public boolean isPauseScreen() { return false; }
 }

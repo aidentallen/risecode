@@ -15,6 +15,13 @@ public final class TextField extends UIComponent implements FocusedInput.Owner {
     private final TextEditModel edit = new TextEditModel(512,false);
     private boolean focused;
     private boolean masked;
+    private Supplier<String> accessibleName;
+    private Supplier<Bounds> contextBounds;
+    public TextField contextBounds(Supplier<Bounds> value){contextBounds=value;return this;}
+    private boolean inlineValidation=true;
+    public TextField accessibleName(Supplier<String> value){accessibleName=value;return this;}
+    public String accessibleName(){return accessibleName==null?placeholder.get():accessibleName.get();}
+    public void inlineValidation(boolean value){inlineValidation=value;}
     public void masked(boolean value) { masked=value; }
     private String displayed() { return masked ? "•".repeat(edit.value().codePointCount(0,edit.value().length())) : edit.value(); }
     private String prefix(int position) { return masked ? "•".repeat(edit.value().codePointCount(0,position)) : edit.value().substring(0,position); }
@@ -24,7 +31,8 @@ public final class TextField extends UIComponent implements FocusedInput.Owner {
     public void onKey(java.util.function.Predicate<KeyEvent> handler) { keyHandler = handler; }
 
     private String validation = "";
-    private Runnable committed = () -> { }, cancelled = () -> { };
+    private Runnable committed = () -> { }, cancelled = () -> { }, beforeFocus = () -> { };
+    public void beforeFocus(Runnable listener) { beforeFocus = listener; }
     public void setMaximum(int value) { edit.maximum(value); }
     public void onChange(Consumer<String> value) { edit.onChange(value); }
     public void onCommit(Runnable value) { committed = value; }
@@ -38,7 +46,7 @@ public final class TextField extends UIComponent implements FocusedInput.Owner {
     public TextField(Supplier<String> placeholder) { this.placeholder = placeholder; }
     public String getValue() { return edit.value(); }
     public void setValue(String next) { edit.value(next); time = 0; }
-    public void setFocused(boolean next) { if (next) { FocusedInput.focus(this); } else { FocusedInput.release(this); } focused = next; time = 0; }
+    public void setFocused(boolean next) { if (next && !isFocused()) { beforeFocus.run(); } if (next) { FocusedInput.focus(this); } else { FocusedInput.release(this); } focused = next; time = 0; }
     public boolean isFocused() { return focused; }
     private double left(Font font) {
         double span = RenderUtil.textWidth(font, displayed(), false);
@@ -48,13 +56,14 @@ public final class TextField extends UIComponent implements FocusedInput.Owner {
     }
     @Override
     public void render(GuiGraphicsExtractor graphics, Font font, double mouseX, double mouseY, double seconds, double opacity) {
+        KeyboardNavigation.control(graphics,this,contextBounds==null?getBounds():contextBounds.get(),getBounds(),opacity, () -> accessibleName() + ", text, " + (masked ? "hidden" : edit.value()) + (validation.isEmpty() ? "" : ", error: " + validation), () -> { setFocused(true); selectAll(); }, null);
         renderedFont = font; time += seconds;
         double hovered = updateHover(mouseX, mouseY, seconds);
         if(dev.riserecode.ui.render.LiquidGlass.enabled()){
             RenderUtil.drawSurfaceTransition(graphics,x,y,width,height,Math.min(9,height/2),hovered*.5,opacity);
             if(focused){RenderUtil.drawRoundedBorder(graphics,x,y,width,height,Math.min(9,height/2),Theme.opacity(Theme.accent(),opacity*.7),.65);}
         }
-        String text = edit.value().isEmpty() ? placeholder.get() : displayed();
+        String text = edit.value().isEmpty() ? RenderUtil.ellipsize(font,placeholder.get(),Math.max(1,width-16)) : displayed();
         double left = edit.value().isEmpty() ? x + (width - RenderUtil.textWidth(font, text, false)) / 2 : left(font);
         double textHeight = 9 * Theme.number("Font Scale", 1);
         double top = y + (height - textHeight) / 2;
@@ -73,9 +82,10 @@ public final class TextField extends UIComponent implements FocusedInput.Owner {
                 RenderUtil.drawRoundedRect(graphics, cursor, top, 0.6, textHeight, 0.3, Theme.opacity(Theme.TEXT, opacity * alpha));
             }
         } finally { RenderUtil.scissorPop(graphics); }
-        if (!validation.isEmpty() && focused) {
+        if (!validation.isEmpty()) {
+            if(contains(mouseX,mouseY)){graphics.setTooltipForNextFrame(font,java.util.List.of(net.minecraft.network.chat.Component.literal(validation)),java.util.Optional.empty(),(int)mouseX,(int)mouseY);}
             RenderUtil.drawRoundedBorder(graphics, x, y, width, height, 2, Theme.opacity(0xFFFF6677, opacity), 0.7);
-            RenderUtil.text(graphics, font, RenderUtil.ellipsize(font, validation, width / 0.55), x, y + height - 5, 0.55, Theme.opacity(0xFFFF6677, opacity));
+            if(inlineValidation){RenderUtil.text(graphics, font, RenderUtil.ellipsize(font, validation, width / 0.55), x, y + height - 5, 0.55, Theme.opacity(0xFFFF6677, opacity));}
         }
     }
     @Override

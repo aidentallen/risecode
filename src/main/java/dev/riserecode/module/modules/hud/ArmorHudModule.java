@@ -1,5 +1,6 @@
 package dev.riserecode.module.modules.hud;
 
+import dev.riserecode.util.ItemIcons;
 import dev.riserecode.event.EventBus;
 import dev.riserecode.setting.BooleanSetting;
 import dev.riserecode.setting.ColorSetting;
@@ -54,10 +55,7 @@ public final class ArmorHudModule extends HudModule {
 
     private static ItemStack[] samples() {
         if (samples == null) {
-            ItemStack[] s = {new ItemStack(Items.NETHERITE_HELMET), new ItemStack(Items.NETHERITE_CHESTPLATE), new ItemStack(Items.NETHERITE_LEGGINGS), new ItemStack(Items.NETHERITE_BOOTS)};
-            double[] worn = {0.1, 0.45, 0.8, 0.95};
-            for (int i = 0; i < s.length; i++) { s[i].setDamageValue((int) (s[i].getMaxDamage() * worn[i])); }
-            samples = s;
+            samples = new ItemStack[] {ItemIcons.worn(Items.NETHERITE_HELMET, 0.1), ItemIcons.worn(Items.NETHERITE_CHESTPLATE, 0.45), ItemIcons.worn(Items.NETHERITE_LEGGINGS, 0.8), ItemIcons.worn(Items.NETHERITE_BOOTS, 0.95)};
         }
         return samples;
     }

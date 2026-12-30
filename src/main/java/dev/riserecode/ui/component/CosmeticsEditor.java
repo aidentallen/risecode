@@ -28,10 +28,24 @@ public final class CosmeticsEditor extends UIComponent {
     private CosmeticCategory category=CosmeticCategory.CAPE;
     private String selected="";
     private SettingsSection itemSection;
+    private final Object rotationFocus=new Object(),zoomFocus=new Object();
     private boolean catalog,editing,dragging;
     private double listScroll,settingsScroll,maxList,maxSettings,previousX,yaw=160,zoom=1;
     private double previewTime;
+    private boolean previewPaused;
+    public void advancePreview(double seconds){if(!previewPaused&&!Theme.bool("Reduced Motion",false)){previewTime+=Math.min(.05,Math.max(0,seconds));}}
+    public double previewTime(){return previewTime;}
+    public boolean previewPaused(){return previewPaused;}
+    public void previewPaused(boolean value){previewPaused=value;}
+    public PreviewPose previewPose(){return PreviewPose.values()[pose];}
+    public void previewPose(PreviewPose value){pose=value.ordinal();}
+    public double previewYaw(){return yaw;}
+    public double previewZoom(){return zoom;}
+    private double defaultPreviewYaw(){return category==CosmeticCategory.CAPE||category==CosmeticCategory.WINGS||category==CosmeticCategory.TAIL?160:25;}
+    public void resetPreviewView(){yaw=defaultPreviewYaw();zoom=1;}
+
     private int pose;
+    public enum PreviewPose { STANDING, WALKING, CROUCHING, FLYING }
     private Bounds previewBounds,listBounds;
     private final TextField search=new TextField(()->"Search cosmetics");
     private final TextField importPath=new TextField(()->"PNG cape path");
@@ -43,25 +57,37 @@ public final class CosmeticsEditor extends UIComponent {
     private final List<ActionButton> rows=new ArrayList<>();
     private final Map<String,ActionButton> rowCache=new HashMap<>();
     private final ActionButton poseButton=new ActionButton(()->new String[]{"Standing","Walking","Crouching","Flying"}[pose],()->pose=(pose+1)%4);
-    private final ActionButton importButton=new ActionButton("Import PNG cape",this::importCape);
+    public ActionButton poseButton(){return poseButton;}
+    public List<UIComponent> getControls(){return List.copyOf(controls);}
+    private <E extends Enum<E>> void openChoice(String title,E[] values,E value,Consumer<E> choose){var mc=Minecraft.getInstance();mc.gui.setScreen(new dev.riserecode.ui.menu.ChoiceScreen<>(mc.gui.screen(),title,List.of(values),value,choose));}
+    private boolean importing;
+    private String importStatus="";
+    private final ActionButton importButton=new ActionButton(()->importing?"Importing…":"Import PNG cape",this::importCape).enabled(()->!importing);
+    private final ActionButton importStatusDetails=new ActionButton(()->importStatus.startsWith("Importing")?"Importing cape…":importStatus.startsWith("Import failed")?"Import failed · Details":"Cape import · Details",()->{var mc=Minecraft.getInstance();mc.gui.setScreen(new dev.riserecode.ui.menu.InfoScreen(mc.gui.screen(),"Cape import",importStatus));}).accessibleLabel(()->"Cape import status. "+importStatus);
+    private final ActionButton detailsButton=new ActionButton("Import a cape",()->{var mc=Minecraft.getInstance();mc.gui.setScreen(new CosmeticDetailsScreen(mc.gui.screen(),this));});
+    private final ActionButton clearSearch=new ActionButton("Clear search",()->{search.setValue("");listScroll=0;KeyboardNavigation.requestFocus(search);});
+    private final ActionButton showCatalog=new ActionButton("Show catalog",()->{catalog=true;listScroll=0;});
+    private boolean empty;
     private final ActionButton downloadButton;
     private long revision;
     private void download(){var d=manager.library().find(selected);if(manager.library().busy()){manager.library().cancel();}else if(d!=null){manager.library().download(d);}}
 
     public CosmeticsEditor(CosmeticsManager manager,Consumer<String> notice){
         this.manager=manager;this.notice=notice;draft=manager.outfit();downloadButton=new ActionButton(()->manager.library().busy()?"Cancel download":"Download",this::download);
-        top.add(new ActionButton(()->category.label+" >",()->{category(CosmeticCategory.values()[(category.ordinal()+1)%CosmeticCategory.values().length]);}));
+        top.add(new ActionButton(()->category.label+" >",()->category(CosmeticCategory.values()[(category.ordinal()+1)%CosmeticCategory.values().length])));
         top.add(new ActionButton(()->catalog?"Catalog":"Installed",()->{catalog=!catalog;listScroll=0;}));
         top.add(new ActionButton("Refresh",()->{manager.retry();manager.library().refresh();}));
         top.add(new ActionButton(()->"Visible: "+(draft.visible()?"On":"Off"),()->draft=new CosmeticLoadout(!draft.visible(),draft.items())));
-        bottom.add(new ActionButton("Apply",this::apply));bottom.add(new ActionButton("Cancel",this::discard));
+        bottom.add(new ActionButton("Apply",this::apply).enabled(this::isDirty));bottom.add(new ActionButton("Cancel",this::discard));
         bottom.add(new ActionButton(()->editing?"Browse":"Edit",()->{if(!selected.isEmpty()){editing=!editing;settingsScroll=0;buildControls();}}).enabled(()->!selected.isEmpty()&&draft.items().containsKey(category)));
         bottom.add(new ActionButton("Remove",()->{draft=draft.with(category,null);selected="";editing=false;}));
         search.onChange(v->listScroll=0);
     }
-    public void open(){discard();}
+    public boolean isDirty(){return !draft.equals(manager.outfit());}
+    public void open(){if(!isDirty()){discard();}}
     public void discard(){FocusedInput.commit();revision++;draft=manager.outfit();selected=Optional.ofNullable(draft.items().get(category)).map(CosmeticLoadout.Item::id).orElse("");editing=false;search.setFocused(false);importPath.setFocused(false);captured=null;}
     public void apply(){FocusedInput.commit();manager.apply(draft);revision++;notice.accept("Cosmetics applied");}
+    public boolean isEditing(){return editing;}
     public SettingsSection getItemSection(){return itemSection;}
     public CosmeticLoadout draft(){return draft;}
     public CosmeticCategory category(){return category;}
@@ -75,7 +101,7 @@ public final class CosmeticsEditor extends UIComponent {
         if(manager.library().available(def)){var old=draft.items().get(category);draft=draft.with(category,old!=null&&old.id().equals(id)?old:CosmeticLoadout.Item.defaults(id));buildControls();manager.request(id);}
     }
     private void buildControls(){
-        controls.clear();numbers.clear();itemSection=new SettingsSection("cosmetic:"+selected+":settings","Item Settings",()->{if(captured!=null){captured.mouseReleased(0,0,0);captured=null;}FocusedInput.commit();});var item=draft.items().get(category);if(item==null){return;}
+        controls.clear();numbers.clear();itemSection=new SettingsSection("cosmetic:"+selected+":settings",(manager.library().find(selected)==null?"Item":manager.library().find(selected).name())+" · Settings",()->{if(captured!=null){captured.mouseReleased(0,0,0);captured=null;}FocusedInput.commit();});var item=draft.items().get(category);if(item==null){return;}
         primary=new ColorSetting("Primary color","Cosmetic tint",item.primary());secondary=new ColorSetting("Secondary color","Accent tint",item.secondary());
         controls.add(new ColorPicker(primary,this::updateItem));if(category!=CosmeticCategory.CAPE&&category!=CosmeticCategory.COMPANION){controls.add(new ColorPicker(secondary,this::updateItem));}
         number("Opacity",item.opacity(),0,1);number("Scale",item.scale(),.25,3);number("Offset X",item.x(),-1,1);number("Offset Y",item.y(),-1,1);number("Offset Z",item.z(),-1,1);
@@ -87,9 +113,37 @@ public final class CosmeticsEditor extends UIComponent {
     private void number(String label,double value,double min,double max){var setting=DoubleSetting.extended(label,"Cosmetic appearance",value,min,max);numbers.put(label,setting);controls.add(new Slider(setting,this::updateItem,.01));}
     private double value(String name){return numbers.get(name).getValue();}
     private void updateItem(){var item=draft.items().get(category);if(item==null||numbers.size()<8){return;}draft=draft.with(category,new CosmeticLoadout.Item(item.id(),primary.getValue(),secondary.getValue(),value("Opacity"),value("Scale"),value("Offset X"),value("Offset Y"),value("Offset Z"),value("Animation speed"),value("Motion strength"),value("Density")));}
-    private void importCape(){FocusedInput.commit();long token=revision;try{manager.library().importCape(Path.of(importPath.getValue())).whenComplete((def,error)->Minecraft.getInstance().execute(()->{
-        if(error!=null){notice.accept("Could not import cape: "+error.getCause().getMessage());return;}if(token==revision){select(def.id());}notice.accept("Cape imported");}));}catch(RuntimeException invalid){notice.accept("Enter a PNG cape path");}}
+    public boolean importing(){return importing;}
+    /** One pending import and completion policy across inline and retained acquisition routes. */
+    public void importCape(Path path,java.util.function.BooleanSupplier ownsImport,Consumer<String> completion){
+        if(importing){completion.accept("A cape import is already in progress");return;}importing=true;
+        long token=revision;var before=draft;String previous=selected;var previousCategory=category;
+        importStatus="Importing cape…";
+        manager.library().importCape(path).whenComplete((definition,failure)->Minecraft.getInstance().execute(()->{
+            importing=false;String result;
+            if(failure!=null){
+                Throwable error=failure;while((error instanceof java.util.concurrent.CompletionException||error instanceof java.util.concurrent.ExecutionException)&&error.getCause()!=null){error=error.getCause();}
+                String cause=error instanceof java.nio.file.NoSuchFileException missing?"File not found: "+Objects.requireNonNullElse(missing.getFile(),"selected file"):error instanceof java.nio.file.AccessDeniedException denied?"Permission denied: "+Objects.requireNonNullElse(denied.getFile(),"selected file"):error.getMessage();
+                result="Import failed: "+(cause==null||cause.isBlank()?error.getClass().getSimpleName():cause);
+            }else if(token==revision&&draft.equals(before)&&selected.equals(previous)&&category==previousCategory&&ownsImport.getAsBoolean()){
+                select(definition.id());result="Cape imported and selected in draft";
+            }else{result="Cape imported to library; outfit was left unchanged";}
+            importStatus=result;notice.accept(result);completion.accept(result);
+        }));
+    }
+    private boolean ownsInlineImport(String source){
+        var screen=Minecraft.getInstance().gui.screen();var gui=Client.INSTANCE.getClickGui();
+        return gui.getPage()==dev.riserecode.ui.clickgui.ClickGui.Page.COSMETICS&&gui.getCosmeticsEditor()==this&&importPath.getValue().equals(source)&&(screen==gui||screen instanceof dev.riserecode.ui.menu.RetainedScreen retained&&retained.retains(gui));
+    }
+    private void importCape(){
+        if(importing){return;}FocusedInput.commit();String source=importPath.getValue();
+        try{
+            if(source.isBlank()){throw new IllegalArgumentException("Empty PNG path");}var path=Path.of(source);notice.accept("Importing cape…");
+            importCape(path,()->ownsInlineImport(source),result->{});
+        }catch(RuntimeException invalid){importing=false;importStatus="Import failed: Enter a valid PNG cape path";notice.accept(importStatus);}
+    }
     @Override public void render(GuiGraphicsExtractor g,Font font,double mx,double my,double dt,double alpha){
+        advancePreview(dt);
         previewTime+=Math.min(.05,Math.max(0,dt));double gap=4,header=48,footer=43;
         search.setBounds(x,y,width*.43-2,20);search.render(g,font,mx,my,dt,alpha);
         top.get(1).setBounds(x+width*.43,y,width*.28-2,20);top.get(2).setBounds(x+width*.71,y,width*.29,20);
@@ -107,7 +161,7 @@ public final class CosmeticsEditor extends UIComponent {
                 double total=controls.stream().mapToDouble(c->(c instanceof ColorPicker picker?picker.getPreferredHeight():c instanceof Slider?26:23)+5).sum();
                 double body=itemSection.bodyHeight(total);
                 RenderUtil.scissorPush(g,listBounds.x(),listBounds.y()+SettingsSection.HEADER,listBounds.width(),Math.min(body,Math.max(0,listBounds.height()-SettingsSection.HEADER)));
-                try{double cy=listBounds.y()+SettingsSection.HEADER-settingsScroll;for(var control:controls){double ch=control instanceof ColorPicker c?c.getPreferredHeight():control instanceof Slider?26:23;control.setBounds(listBounds.x(),cy,listBounds.width()-4,ch);if(cy+ch>listBounds.y()&&cy<listBounds.y()+listBounds.height()){control.render(g,font,mx,my>=listBounds.y()&&my<listBounds.y()+listBounds.height()?my:-1e6,dt,alpha);}cy+=ch+5;}maxSettings=Math.max(0,SettingsSection.HEADER+body-listBounds.height());settingsScroll=Math.clamp(settingsScroll,0,maxSettings);}finally{RenderUtil.scissorPop(g);}}
+                try{double cy=listBounds.y()+SettingsSection.HEADER-settingsScroll;for(var control:controls){double ch=SettingMetrics.height(control,23);control.setBounds(listBounds.x(),cy,listBounds.width()-4,ch);if(cy+ch>listBounds.y()&&cy<listBounds.y()+listBounds.height()){control.render(g,font,mx,my>=listBounds.y()&&my<listBounds.y()+listBounds.height()?my:-1e6,dt,alpha);}cy+=ch+5;}maxSettings=Math.max(0,SettingsSection.HEADER+body-listBounds.height());settingsScroll=Math.clamp(settingsScroll,0,maxSettings);}finally{RenderUtil.scissorPop(g);}}
             else{
                 var entries=manager.library().definitions().stream().filter(d->d.category()==category&&(catalog||manager.library().available(d))&&d.name().toLowerCase(Locale.ROOT).contains(search.getValue().toLowerCase(Locale.ROOT))).toList();
                 maxList=Math.max(0,entries.size()*37-listBounds.height());listScroll=Math.clamp(listScroll,0,maxList);
@@ -129,6 +183,29 @@ public final class CosmeticsEditor extends UIComponent {
         String status=manager.library().status();if(manager.failed(selected)){status="Asset unavailable · Refresh to retry";}
         RenderUtil.text(g,font,RenderUtil.ellipsize(font,status,width/.58),x,y+height-34,.58,Theme.opacity(Theme.SECONDARY,alpha));
     }
+    public boolean isDraftSelected(String id){var def=manager.library().find(id);if(def==null){return false;}var item=draft.items().get(def.category());return item!=null&&item.id().equals(id);}
+    public void openPreview(String id){var def=manager.library().find(id);if(def==null){return;}if(manager.library().available(def)){manager.request(id);}var mc=Minecraft.getInstance();mc.gui.setScreen(CosmeticDetailsScreen.preview(mc.gui.screen(),this,id));}
+    public ActionButton detailsButton(){return detailsButton;}
+    public long revision(){return revision;}
+    public String selectedId(){return selected;}
+    public CosmeticsManager manager(){return manager;}
+    public void turn(double amount){yaw+=amount;}
+    public void zoomBy(double amount){zoom=Math.clamp(zoom+amount,.5,1.6);}
+    public void renderAvatar(GuiGraphicsExtractor g,Bounds area){renderAvatar(g,area,"");}
+    public void renderAvatar(GuiGraphicsExtractor g,Bounds area,String inspected){
+        var shown=draft;var definition=manager.library().find(inspected);if(definition!=null&&manager.library().available(definition)){var item=draft.items().get(definition.category());shown=draft.with(definition.category(),item!=null&&item.id().equals(inspected)?item:CosmeticLoadout.Item.defaults(inspected));shown=new CosmeticLoadout(true,shown.items());}
+        var mc=Minecraft.getInstance();var state=new AvatarRenderState();state.entityType=EntityTypes.PLAYER;state.scale=state.ageScale=1;state.boundingBoxWidth=.6F;state.boundingBoxHeight=pose==3?.6F:pose==2?1.5F:1.8F;state.eyeHeight=1.62F;
+        state.skin=mc.player==null?DefaultPlayerSkin.getDefaultSkin():mc.player.getSkin();state.showCape=state.showHat=state.showJacket=state.showLeftSleeve=state.showRightSleeve=state.showLeftPants=state.showRightPants=true;
+        state.lightCoords=15728880;state.bodyRot=180;state.pose=pose==2?Pose.CROUCHING:pose==3?Pose.FALL_FLYING:Pose.STANDING;state.isCrouching=pose==2;state.isFallFlying=pose==3;state.fallFlyingTimeInTicks=pose==3?100:0;
+        state.ageInTicks=(float)previewTime*20;state.walkAnimationPos=(float)previewTime*4;state.walkAnimationSpeed=pose==1?.7F:0;state.capeLean=pose==1?35:0;state.capeFlap=pose==2?25:0;
+        var bridge=(CosmeticRenderState)state;bridge.risecode$outfit(shown);bridge.risecode$preview(true);manager.patchCape(state,shown);
+        var capePhysics=Client.INSTANCE.getModuleManager().getByClass(dev.riserecode.module.modules.CapePhysicsModule.class).orElseThrow();
+        if(capePhysics.isEnabled()){((dev.riserecode.render.LegacyCapeState)state).risecode$legacyCape(new dev.riserecode.render.LegacyCapeMotion.Angles(state.capeFlap,state.capeLean,0));}
+        double top=area.y(),bottom=area.y()+area.height();
+        var rotation=new Quaternionf().rotateZ((float)Math.PI).rotateY((float)Math.toRadians(yaw));
+        float size=(float)Math.min(area.width()/3,(bottom-top)/2.5)* (float)zoom;
+        if(bottom>top&&size>0){g.entity(state,size,new Vector3f(0,state.boundingBoxHeight/2,0),rotation,new Quaternionf(),(int)area.x(),(int)top,(int)(area.x()+area.width()),(int)bottom);}
+    }
     private void preview(GuiGraphicsExtractor g,Font font,double mx,double my,double alpha){
         var mc=Minecraft.getInstance();var state=new AvatarRenderState();state.entityType=EntityTypes.PLAYER;state.scale=state.ageScale=1;state.boundingBoxWidth=.6F;state.boundingBoxHeight=pose==3?.6F:pose==2?1.5F:1.8F;state.eyeHeight=1.62F;
         state.skin=mc.player==null?DefaultPlayerSkin.getDefaultSkin():mc.player.getSkin();state.showCape=state.showHat=state.showJacket=state.showLeftSleeve=state.showRightSleeve=state.showLeftPants=state.showRightPants=true;
@@ -142,6 +219,11 @@ public final class CosmeticsEditor extends UIComponent {
         float size=(float)Math.min(previewBounds.width()/3,(bottom-top)/2.5)* (float)zoom;
         g.entity(state,size,new Vector3f(0,state.boundingBoxHeight/2,0),rotation,new Quaternionf(),(int)previewBounds.x(),(int)top,(int)(previewBounds.x()+previewBounds.width()),(int)bottom);
 
+        KeyboardNavigation.control(g,rotationFocus,new Bounds(previewBounds.x()+4,top+2,previewBounds.width()-8,15),alpha,
+                () -> "Cosmetic preview, rotation, "+Math.round(yaw),()->yaw=160,direction->yaw+=direction*15);
+        KeyboardNavigation.control(g,zoomFocus,new Bounds(previewBounds.x()+4,top+19,previewBounds.width()-8,15),alpha,
+                () -> "Cosmetic preview, zoom, "+zoom,()->zoom=1,direction->zoom=Math.clamp(zoom+direction*.08,.5,1.6));
+        RenderUtil.text(g,font,"Rotation / Zoom · Tab, arrows",previewBounds.x()+8,top+5,.55,Theme.opacity(Theme.SECONDARY,alpha));
         poseButton.setBounds(previewBounds.x()+3,previewBounds.y()+2,previewBounds.width()-6,18);poseButton.render(g,font,mx,my,0.016,alpha);rows.add(poseButton);
         var selectedDef=manager.library().find(selected);
         if(selectedDef!=null&&!manager.library().available(selectedDef)){
@@ -164,5 +246,5 @@ public final class CosmeticsEditor extends UIComponent {
     @Override public boolean mouseReleased(double mx,double my,int button){dragging=false;if(captured!=null){captured.mouseReleased(mx,my,button);captured=null;}return true;}
     @Override public boolean mouseScrolled(double mx,double my,double amount){if(!contains(mx,my)){return false;}if(inside(previewBounds,mx,my)){zoom=Math.clamp(zoom+amount*.1,.5,2);}else if(editing){settingsScroll=Math.clamp(settingsScroll-amount*25,0,maxSettings);}else{listScroll=Math.clamp(listScroll-amount*25,0,maxList);}return true;}
     private static boolean inside(Bounds b,double x,double y){return b!=null&&x>=b.x()&&x<b.x()+b.width()&&y>=b.y()&&y<b.y()+b.height();}
-    public boolean keyPressed(KeyEvent event){if(event.hasControlDown()&&event.key()==70){search.setFocused(true);search.selectAll();return true;}return false;}
+    public boolean keyPressed(KeyEvent event){if(event.hasControlDown()&&event.key()==70){FocusedInput.commit();editing=false;search.setFocused(true);search.selectAll();return true;}return false;}
 }

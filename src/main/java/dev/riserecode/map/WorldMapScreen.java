@@ -3,6 +3,8 @@ package dev.riserecode.map;
 import dev.riserecode.Client;
 import dev.riserecode.RiseRecodeClient;
 import dev.riserecode.module.modules.WorldMapModule;
+import dev.riserecode.ui.component.KeyboardNavigation;
+import dev.riserecode.ui.component.UIComponent;
 import dev.riserecode.ui.theme.Theme;
 import dev.riserecode.util.RenderUtil;
 import java.util.ArrayList;
@@ -30,6 +32,7 @@ public final class WorldMapScreen extends Screen {
     private record Hit(double x,double y,double width,double height,Runnable left,Runnable right){
         boolean contains(double px,double py){return px>=x&&px<x+width&&py>=y&&py<y+height;}
     }
+    private final KeyboardNavigation navigation=new KeyboardNavigation();
     private final Screen parent;
     private final MapService maps;
     private final WorldMapModule module;
@@ -72,9 +75,20 @@ public final class WorldMapScreen extends Screen {
         searchBox.setHint(Component.literal("Search waypoints"));searchBox.setVisible(false);searchBox.setMaxLength(40);searchBox.setBordered(false);
     }
 
+    /** Focus is matched by identity, so the same control needs the same id object in every frame. */
+    private void focusable(GuiGraphicsExtractor g,Object id,double bx,double by,double bw,double bh,double alpha,String label,Runnable action){
+        KeyboardNavigation.control(g,id instanceof String text?text.intern():id,new UIComponent.Bounds(bx,by,bw,bh),alpha,()->label,action,null);
+    }
+    public String helpText(){
+        return "Arrows or drag: pan. + / - or wheel: zoom. Shift+wheel: change the height band. Tab and Enter: use the buttons and lists. H: center on you. J: go to coordinates. L: waypoint list. G: chunk grid. Right-click: actions for that spot. Escape: close. "
+            +(maps.ready()?"Connected: Add here in the waypoint list, or Create waypoint here in the right-click menu, opens a new waypoint. Save stores it. Cancel leaves the list unchanged.":maps.connected()?"Connected: waypoint data is still loading, so new waypoints are unavailable until loading finishes.":"Offline: connect to a world to see explored terrain and add waypoints.");
+    }
     private boolean grid(){return module!=null&&module.chunkGrid.getValue();}
     private void toggleGrid(){if(module!=null){module.chunkGrid.setValue(!module.chunkGrid.getValue());}}
-    private boolean typing(){return gotoBox!=null&&gotoBox.isFocused()||searchBox!=null&&searchBox.isFocused();}
+    private static boolean typing(EditBox box){return box!=null&&box.isVisible()&&box.isFocused();}
+    private boolean typing(){return typing(gotoBox)||typing(searchBox);}
+    /** The map takes the keys first. A text box only gets them once it is opened. */
+    @Override protected void setInitialFocus(){ }
     private void bounds(){
         if(panel){w=Math.clamp(nw*width,Math.min(280,width-8),width-8);h=Math.clamp(nh*height,Math.min(170,height-8),height-8);x=Math.clamp(nx*width,4,width-w-4);y=Math.clamp(ny*height,4,height-h-4);}
         else{x=y=0;w=width;h=height;}
@@ -90,8 +104,9 @@ public final class WorldMapScreen extends Screen {
     private void goTo(double wx,double wz){anchored=false;following=false;targetX=wx;targetZ=wz;}
     private void add(double wx,double wz){
         if(!maps.ready()){return;}
-        var p=maps.waypoints().add("Waypoint "+(maps.waypoints().all().size()+1),(int)Math.floor(wx),surfaceY(wx,wz),(int)Math.floor(wz),dimension);
-        maps.saveWaypoints();minecraft.gui.setScreen(new WaypointEditScreen(this,maps,p));
+        // The editor stores the draft on Save, so Cancel leaves the list unchanged.
+        var p=new WaypointStore.Waypoint(java.util.UUID.randomUUID(),"Waypoint "+(maps.waypoints().all().size()+1),(int)Math.floor(wx),surfaceY(wx,wz),(int)Math.floor(wz),dimension,"",0xFF64D8C4,true,false,false);
+        minecraft.gui.setScreen(new WaypointEditScreen(this,maps,p));
     }
     private int surfaceY(double wx,double wz){
         Integer known=height(wx,wz);if(known!=null){return known+1;}
@@ -129,7 +144,7 @@ public final class WorldMapScreen extends Screen {
     }
 
     // ---- context menus ----
-    private void open(double mx,double my,List<Item> items){menu=items;menuX=Math.min(mx,x+w-MENU_WIDTH-4);menuY=Math.max(y+4,Math.min(my,y+h-items.size()*MENU_ROW-10));}
+    private void open(double mx,double my,List<Item> items){menu=items;menuX=Math.max(x+4,Math.min(mx,x+w-MENU_WIDTH-4));menuY=Math.max(y+4,Math.min(my,y+h-items.size()*MENU_ROW-10));if(navigation.keyboardIntent()&&!items.isEmpty()){navigation.focus(("menu:"+items.getFirst().label()).intern());}}
     private void teleport(int bx,int by,int bz){
         var player=maps.minecraft().player;
         if(player==null){return;}
@@ -168,6 +183,7 @@ public final class WorldMapScreen extends Screen {
             double row=menuY+3+i*MENU_ROW;
             if(mx>=menuX+3&&mx<menuX+MENU_WIDTH-3&&my>=row&&my<row+MENU_ROW){RenderUtil.drawRoundedRect(g,menuX+3,row,MENU_WIDTH-6,MENU_ROW,4,Theme.opacity(Theme.accent(),.45));}
             RenderUtil.text(g,font,menu.get(i).label(),menuX+10,row+5,.8,Theme.TEXT);
+            var item=menu.get(i);focusable(g,"menu:"+item.label(),menuX+3,row,MENU_WIDTH-6,MENU_ROW,1,item.label(),()->{menu=List.of();item.action().run();});
         }
     }
     private boolean clickMenu(double mx,double my){
@@ -259,6 +275,7 @@ public final class WorldMapScreen extends Screen {
         RenderUtil.text(g,font,label,bx+8,by+(bh-7)/2,.8,Theme.opacity(Theme.TEXT,alpha));
         if(hint!=null){RenderUtil.text(g,font,hint,bx+bw-7-RenderUtil.textWidth(font,hint,false)*.7,by+(bh-6)/2,.7,Theme.opacity(active?Theme.TEXT:Theme.SECONDARY,alpha*(active?.75:1)));}
         hits.add(new Hit(bx,by,bw,bh,action,null));
+        if(menu.isEmpty()){focusable(g,"button:"+label,bx,by,bw,bh,alpha,label+(active?", on":""),action);}
     }
     private void toolbar(GuiGraphicsExtractor g,int mx,int my,double alpha){
         if(module!=null&&!module.toolbar.getValue()){return;}
@@ -300,6 +317,7 @@ public final class WorldMapScreen extends Screen {
             RenderUtil.drawRoundedRect(g,sx,top-35+i*17,12,14,3,active?Theme.opacity(Theme.accent(),alpha*.85):0x30FFFFFF);
             RenderUtil.text(g,font,i==0?"A":"S",sx+3.5,top-31+i*17,.7,Theme.opacity(Theme.TEXT,alpha));
         }
+        if(menu.isEmpty()){focusable(g,"layer",sx-3,top-38,18,stripBottom()-top+41,alpha,"Layer: "+layerName(),()->setLayer(MapLayerPolicy.Mode.values()[(viewMode.ordinal()+1)%MapLayerPolicy.Mode.values().length]));}
         int selected=viewMode==MapLayerPolicy.Mode.CAVE?bandIndex(selectedBand()):-1;
         var player=maps.minecraft().player;int here=player==null?-1:bandIndex(player.blockPosition().getY());
         for(int i=0;i<BANDS;i++){
@@ -360,14 +378,17 @@ public final class WorldMapScreen extends Screen {
         pill(g,left,top,SIDE_WIDTH,height,alpha);
         RenderUtil.text(g,font,"Waypoints",left+10,top+8,1,Theme.opacity(Theme.TEXT,alpha));
         double listTop=top+42,listHeight=height-42-30;
+        if(menu.isEmpty()){focusable(g,"search",left+7,top+19,SIDE_WIDTH-14,16,alpha,"Search waypoints",()->{setFocused(searchBox);searchBox.setFocused(true);});}
         var rows=sideRows();var player=maps.minecraft().player;
         sideScroll=Math.clamp(sideScroll,0,Math.max(0,rows.size()*SIDE_ROW-listHeight));
+        KeyboardNavigation.pushScrollRegion(b->sideScroll+=b.y()<listTop?b.y()-listTop:Math.max(0,b.y()+b.height()-listTop-listHeight));
         RenderUtil.scissorPush(g,left,listTop,SIDE_WIDTH,listHeight);
         try{
             if(rows.isEmpty()){RenderUtil.text(g,font,"No waypoints here",left+12,listTop+8,.8,Theme.opacity(Theme.SECONDARY,alpha));}
             for(int i=0;i<rows.size();i++){
                 double row=listTop+i*SIDE_ROW-sideScroll;
-                if(row+SIDE_ROW<listTop||row>listTop+listHeight){continue;}
+                boolean shown=row+SIDE_ROW>=listTop&&row<=listTop+listHeight;
+                if(!shown&&!KeyboardNavigation.collectingOffscreen()){continue;}
                 var p=rows.get(i);boolean hover=mx>=left+4&&mx<left+SIDE_WIDTH-4&&my>=row&&my<row+SIDE_ROW-1&&my>=listTop&&my<listTop+listHeight;
                 if(hover){RenderUtil.drawRoundedRect(g,left+4,row,SIDE_WIDTH-8,SIDE_ROW-1,5,0x18FFFFFF);}
                 double fade=p.visible()?alpha:alpha*.45;
@@ -377,8 +398,10 @@ public final class WorldMapScreen extends Screen {
                 if(player!=null&&p.dimension().equals(maps.dimension())){double m=player.position().distanceTo(new Vec3(p.x()+.5,p.y()+.5,p.z()+.5));where+=" · "+(m>=1000?String.format(Locale.ROOT,"%.1fkm",m/1000):Math.round(m)+"m");}
                 RenderUtil.text(g,font,where,left+30,row+14.5,.7,Theme.opacity(Theme.SECONDARY,fade));
                 hits.add(new Hit(left+4,Math.max(row,listTop),SIDE_WIDTH-8,Math.min(row+SIDE_ROW-1,listTop+listHeight)-Math.max(row,listTop),()->goTo(p.x()+.5,p.z()+.5),()->open(mx,my,waypointItems(p))));
+                if(menu.isEmpty()){double itemX=left-MENU_WIDTH;focusable(g,p.id(),left+4,row,SIDE_WIDTH-8,SIDE_ROW-1,alpha,p.name()+", waypoint actions",()->{goTo(p.x()+.5,p.z()+.5);open(itemX,row,waypointItems(p));});}
+                if(!shown){continue;}
             }
-        }finally{RenderUtil.scissorPop(g);}
+        }finally{RenderUtil.scissorPop(g);KeyboardNavigation.popScrollRegion();}
         double foot=top+height-25,half=(SIDE_WIDTH-20-4)/2.0;
         button(g,left+10,foot,half,19,"Add here",null,false,mx,my,alpha,()->{var player2=maps.minecraft().player;if(player2!=null){add(player2.getX(),player2.getZ());}});
         button(g,left+10+half+4,foot,half,19,"Manager",null,false,mx,my,alpha,()->minecraft.gui.setScreen(new WaypointManagerScreen(this,maps)));
@@ -388,7 +411,7 @@ public final class WorldMapScreen extends Screen {
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         bounds();double alpha=dev.riserecode.ui.animation.PopIn.progress((System.nanoTime()-opened)*1e-9,dev.riserecode.ui.animation.PopIn.windowDuration("Map"));displayScale=dev.riserecode.ui.animation.PopIn.windowScale("Map",alpha);
         g.pose().pushMatrix();g.pose().translate((float)(x+w/2),(float)(y+h/2));g.pose().scale((float)displayScale,(float)displayScale);g.pose().translate((float)(-x-w/2),(float)(-y-h/2));
-        try{draw(g,(int)localX(mx),(int)localY(my),alpha);}finally{g.pose().popMatrix();}
+        navigation.begin();try{draw(g,(int)localX(mx),(int)localY(my),alpha);}finally{navigation.end();g.pose().popMatrix();}
         boolean showSearch=sideOpen;searchBox.setVisible(showSearch);
         if(showSearch){searchBox.setX((int)(x+w-SIDE_WIDTH+8));searchBox.setY((int)(y+29));RenderUtil.drawRoundedRect(g,x+w-SIDE_WIDTH+2,y+24,SIDE_WIDTH-14,16,5,0x18FFFFFF);}
         gotoBox.setX((int)(x+w/2-62));gotoBox.setY((int)(y+(panel?23:7)+35));
@@ -428,7 +451,7 @@ public final class WorldMapScreen extends Screen {
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent event,boolean twice){
-        bounds();
+        bounds();navigation.pointerUsed();
         if(gotoBox.isVisible()&&gotoBox.isMouseOver(event.x(),event.y())||searchBox.isVisible()&&searchBox.isMouseOver(event.x(),event.y())){return super.mouseClicked(event,twice);}
         if(getFocused()!=null){setFocused(null);gotoBox.setFocused(false);searchBox.setFocused(false);}
         var e=new MouseButtonEvent(localX(event.x()),localY(event.y()),event.buttonInfo());
@@ -476,6 +499,7 @@ public final class WorldMapScreen extends Screen {
             if(gotoBox.isFocused()&&(e.key()==257||e.key()==335)){submitGoTo();return true;}
             return super.keyPressed(e);
         }
+        if(navigation.key(e)){return true;}
         if(e.isEscape()){if(!menu.isEmpty()){menu=List.of();return true;}onClose();return true;}
         if(RiseRecodeClient.mapKey().matches(e)){onClose();return true;}
         if(RiseRecodeClient.waypointKey().matches(e)){
@@ -485,6 +509,7 @@ public final class WorldMapScreen extends Screen {
         switch(e.key()){
             case 61,334,266->{targetZoom*=1.25;return true;}
             case 45,333,267->{targetZoom/=1.25;return true;}
+            case 262,263,264,265->{return true;} // held arrows pan in pan(), they must not move focus to a text box
             case 71->{toggleGrid();return true;}
             case 72->{recenter();return true;}
             case 74->{toggleGoTo();return true;}

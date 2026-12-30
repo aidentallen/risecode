@@ -88,7 +88,7 @@ public final class MapService implements AutoCloseable {
         terrainChanges=bus.subscribe(TerrainChangedEvent.class,e->{if(recording&&e.level()==level){var key=new Key(dimension,e.position().getX()>>4,e.position().getZ()>>4);scanned.remove(key);if(dirty.size()<512){dirty.add(key);}}});
     }
     public static String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
-    public boolean connected(){return level!=null;}
+    public boolean connected(){return level!=null && level==mc.level;}
     public boolean ready(){return connected()&&waypointsReady;}
     public boolean recording(){return recording;}
     public void recording(boolean value){recording=value;if(!value){capture=null;}saveSettings();}
@@ -107,7 +107,8 @@ public final class MapService implements AutoCloseable {
         tick++;ClientLevel current=mc.level;String nextWorld=current==null?"":identity();
         if(current!=level){
             boolean sameWorld=nextWorld.equals(world)&&!nextWorld.isEmpty();
-            if(!sameWorld){flushWaypointsSnapshot();bufferedDeaths.clear();waypoints=new WaypointStore();waypointsReady=false;savedRevision=-1;}
+            if ((!sameWorld || pendingWorldFlush != null) && !flushWaypointsSnapshot()) { drainCompletions(); return; }
+            if(!sameWorld){bufferedDeaths.clear();waypoints=new WaypointStore();waypointsReady=false;savedRevision=-1;}
             generation++;capture=null;dirty.clear();visible.clear();cpuBytes=0;layers.reset();pending.clear();missing.clear();tiles.clear();scanned.clear();textures.clear();colors.clear();scanCursor=0;level=current;world=nextWorld;if(!sameWorld){wasDead=false;}
             if(level!=null){worldDirectory=root.resolve(hash(world));dimension=level.dimension().identifier().toString();if(!sameWorld){loadWaypoints();}}
         }
@@ -133,40 +134,54 @@ public final class MapService implements AutoCloseable {
     }
     private void loadWaypoints(){
         if(worldDirectory==null){return;}long stamp=generation;Path path=worldDirectory.resolve("waypoints.json");
-        submit(()->{JsonObject json=new JsonObject();try{if(Files.isRegularFile(path)){if(Files.size(path)>8*1024*1024){throw new java.io.IOException("Waypoint file exceeds 8 MiB");}json=JsonStorage.read(path);}}catch(Exception e){Client.INSTANCE.getLogger().error("Cannot read waypoints; preserving file",e);return;}JsonObject loaded=json;complete(stamp,()->{if(!waypointsReady){try{waypoints.load(loaded);waypointsReady=true;savedRevision=waypoints.revision();}catch(RuntimeException e){Client.INSTANCE.getLogger().error("Invalid waypoint store; preserving file",e);}}});});
+        submit(()->{JsonObject json;try{json=WaypointFiles.read(path);}catch(Exception e){Client.INSTANCE.getLogger().error("Cannot read waypoints; preserving file",e);return;}JsonObject loaded=json;complete(stamp,()->{if(!waypointsReady){try{waypoints.load(loaded);waypointsReady=true;savedRevision=waypoints.revision();}catch(RuntimeException e){Client.INSTANCE.getLogger().error("Invalid waypoint store; preserving file",e);}}});});
     }
     public void saveWaypoints(){
         if(!waypointsReady||worldDirectory==null||savedRevision==waypoints.revision()||!savingWaypoints.compareAndSet(false,true)){return;}
         var archives=waypoints.pendingArchives();JsonObject snapshot=waypoints.snapshot();Path path=worldDirectory.resolve("waypoints.json");long revision=waypoints.revision(),stamp=generation;
         if(!submit(()->{
-            try{persistWaypoints(path,snapshot,archives);complete(stamp,()->{savedRevision=revision;waypoints.acknowledgeArchives(archives.keySet());});}
+            try{WaypointFiles.write(path,snapshot,archives);complete(stamp,()->{savedRevision=revision;waypoints.acknowledgeArchives(archives.keySet());});}
             catch(Exception e){Client.INSTANCE.getLogger().error("Cannot save waypoints; will retry",e);}
             finally{savingWaypoints.set(false);}
         })){savingWaypoints.set(false);}
     }
-    private void flushWaypointsSnapshot(){
-        if(worldDirectory==null){return;}
-        if(!waypointsReady){
-            if(bufferedDeaths.isEmpty()){return;}var deaths=List.copyOf(bufferedDeaths);Path path=worldDirectory.resolve("waypoints.json");
-            submit(()->{try{WaypointStore store=new WaypointStore();if(Files.isRegularFile(path)){store.load(JsonStorage.read(path));}for(var death:deaths){store.death(death.x(),death.y(),death.z(),death.dimension(),death.time());}for(var archive:store.pendingArchives().entrySet()){JsonStorage.write(path.getParent().resolve("deaths").resolve(archive.getKey()+".json"),archive.getValue());}JsonStorage.write(path,store.snapshot());}catch(Exception error){Client.INSTANCE.getLogger().error("Cannot flush deaths recorded while loading; preserving waypoint file",error);}});return;
+    private RetainedWrite pendingWorldFlush;
+    private Throwable reportedFlushFailure;
+    private boolean flushWaypointsSnapshot() {
+        if (pendingWorldFlush == null) {
+            if (worldDirectory == null || !waypointsReady && bufferedDeaths.isEmpty()) { return true; }
+            Path path = worldDirectory.resolve("waypoints.json");
+            if (!waypointsReady) {
+                var deaths = List.copyOf(bufferedDeaths);
+                pendingWorldFlush = new RetainedWrite(() -> {
+                    var store = new WaypointStore();
+                    store.load(WaypointFiles.read(path));
+                    for (var death : deaths) { store.death(death.x(), death.y(), death.z(), death.dimension(), death.time()); }
+                    WaypointFiles.write(path, store.snapshot(), store.pendingArchives());
+                });
+            } else {
+                var archives = waypoints.pendingArchives(); var snapshot = waypoints.snapshot();
+                pendingWorldFlush = new RetainedWrite(() -> WaypointFiles.write(path, snapshot, archives));
+            }
         }
-        var archives=waypoints.pendingArchives();JsonObject snapshot=waypoints.snapshot();Path path=worldDirectory.resolve("waypoints.json");
-        if(!submit(()->{try{persistWaypoints(path,snapshot,archives);}catch(java.io.IOException error){Client.INSTANCE.getLogger().error("Cannot persist waypoint snapshot; preserving prior index",error);}} )){Client.INSTANCE.getLogger().error("Waypoint IO queue full while leaving world {}",worldDirectory);}
-    }
-    private static void persistWaypoints(Path path,JsonObject json,Map<Integer,JsonObject> archives)throws java.io.IOException{
-        for(var archive:archives.entrySet()){JsonStorage.write(path.getParent().resolve("deaths").resolve(archive.getKey()+".json"),archive.getValue());}
-        JsonStorage.write(path,json);
+        if (pendingWorldFlush.progress(worker)) { pendingWorldFlush = null; reportedFlushFailure = null; return true; }
+        Throwable failure = pendingWorldFlush.failure();
+        if (failure != null && failure != reportedFlushFailure) {
+            reportedFlushFailure = failure;
+            Client.INSTANCE.getLogger().warn("Map world transition waiting for waypoint persistence; snapshot retained", failure);
+        }
+        return false;
     }
     private static void write(Path path,JsonObject json){try{JsonStorage.write(path,json);}catch(Exception e){Client.INSTANCE.getLogger().error("Cannot write map data {}",path,e);}}
     public void loadDeathPage(int page,java.util.function.Consumer<List<WaypointStore.Waypoint>> receive){
         if(!ready()||page<0||page>=waypoints.archivePages()){receive.accept(List.of());return;}
         long stamp=generation;Path path=worldDirectory.resolve("deaths").resolve(page+".json");
-        submit(()->{try{WaypointStore history=new WaypointStore();if(Files.size(path)>2*1024*1024){throw new java.io.IOException("Oversized death page");}history.load(JsonStorage.read(path));complete(stamp,()->receive.accept(history.all()));}catch(Exception error){Client.INSTANCE.getLogger().warn("Cannot load death page",error);complete(stamp,()->receive.accept(List.of()));}});
+        submit(()->{try{WaypointStore history=WaypointFiles.readDeathPage(path);complete(stamp,()->receive.accept(history.all()));}catch(Exception error){Client.INSTANCE.getLogger().warn("Cannot load death page",error);complete(stamp,()->receive.accept(List.of()));}});
     }
     public void clearDeaths(){
         if(!ready()){return;}int count=waypoints.archivePages();Path archive=worldDirectory.resolve("deaths");waypoints.clearDeaths();
         JsonObject cleared=waypoints.snapshot();Path index=worldDirectory.resolve("waypoints.json");
-        submit(()->{try{persistWaypoints(index,cleared,Map.of());for(int i=0;i<count;i++){Files.deleteIfExists(archive.resolve(i+".json"));}}catch(java.io.IOException error){Client.INSTANCE.getLogger().warn("Cannot finish clearing death archive; preserving remaining files",error);}});saveWaypoints();
+        submit(()->{try{WaypointFiles.write(index,cleared,Map.of());for(int i=0;i<count;i++){Files.deleteIfExists(archive.resolve(i+".json"));}}catch(java.io.IOException error){Client.INSTANCE.getLogger().warn("Cannot finish clearing death archive; preserving remaining files",error);}});saveWaypoints();
     }
     public WaypointStore.Waypoint addAtPlayer(){if(!ready()||mc.player==null){return null;}var p=mc.player.blockPosition();var result=waypoints.add("Waypoint "+(waypoints.all().size()+1),p.getX(),p.getY(),p.getZ(),dimension);saveWaypoints();return result;}
     private Path file(Key key){return fileAt(worldDirectory,key);}
@@ -264,12 +279,25 @@ public final class MapService implements AutoCloseable {
     public void resourceReload(){generation++;pending.clear();capture=null;colors.clear();textures.clear();}
     int[] recolorDetail(SurfaceTile tile){return colors.recolorDetail(mc,tile);}
     int[] recolor(SurfaceTile tile){return colors.recolor(mc,tile);}
-    @Override public void close(){updates.close();terrainChanges.close();textures.shutdown();if(!waypointsReady&&!bufferedDeaths.isEmpty()){flushWaypointsSnapshot();}
-        if(waypointsReady&&worldDirectory!=null){
-            // Place the final snapshot behind pending writes, preserving their order at shutdown.
-            var archives=waypoints.pendingArchives();JsonObject snapshot=waypoints.snapshot();Path path=worldDirectory.resolve("waypoints.json");
-            long deadline=System.nanoTime()+2_000_000_000L;
-            while(!submit(()->{try{persistWaypoints(path,snapshot,archives);}catch(java.io.IOException error){Client.INSTANCE.getLogger().error("Cannot persist waypoint snapshot; preserving prior index",error);}})&&System.nanoTime()<deadline){java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);}
+    private void drainCompletions() {
+        Completion completion;
+        while ((completion = completed.poll()) != null) {
+            if (completion.generation() == generation) { completion.apply().run(); }
         }
-        worker.shutdown();try{long deadline=System.nanoTime()+5_000_000_000L;while(!worker.awaitTermination(10,TimeUnit.MILLISECONDS)&&System.nanoTime()<deadline){Completion completion;while((completion=completed.poll())!=null){if(completion.generation()==generation){completion.apply().run();}}}if(!worker.isTerminated()){worker.shutdownNow();}}catch(InterruptedException e){Thread.currentThread().interrupt();worker.shutdownNow();}}
+    }
+    @Override public void close() {
+        updates.close(); terrainChanges.close(); textures.shutdown();
+        long admissionDeadline = System.nanoTime()+2_000_000_000L;
+        boolean flushed = false;
+        while (!(flushed = flushWaypointsSnapshot()) && System.nanoTime() < admissionDeadline && !Thread.currentThread().isInterrupted()) {
+            drainCompletions(); java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+        }
+        if (!flushed) { Client.INSTANCE.getLogger().error("Waypoint flush deadline exceeded; latest snapshot remains unacknowledged, prior disk data retained"); }
+        worker.shutdown();
+        try {
+            long deadline = System.nanoTime()+5_000_000_000L;
+            while (!worker.awaitTermination(10, TimeUnit.MILLISECONDS) && System.nanoTime() < deadline) { drainCompletions(); }
+            if (!worker.isTerminated()) { Client.INSTANCE.getLogger().error("Map IO shutdown deadline exceeded; writes may be incomplete"); worker.shutdownNow(); }
+        } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); worker.shutdownNow(); }
+    }
 }

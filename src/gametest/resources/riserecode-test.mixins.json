@@ -6,6 +6,10 @@
     "ChatStateAccessor",
     "GameRendererFogAccessor",
     "BenchmarkFrameMixin",
+    "UxExtractionMixin",
+    "UxFrameCapMixin",
+    "UxPreviewProbeMixin",
+    "UxContainerTooltipProbeMixin",
     "ChunkClockMixin",
     "LateKeyDefaultsMixin",
     "KeyboardInputInvoker",
@@ -33,9 +37,11 @@
     "PanoramaFocusMixin",
     "PanoramaRendererFaultMixin",
     "GlassTimingMixin",
-    "GlassFaultMixin"
+    "GlassFaultMixin",
+    "ReviewShadowMixin"
   ],
   "injectors": {
     "defaultRequire": 1
-  }
+  },
+  "plugin": "dev.riserecode.testmixin.ReviewMixinPlugin"
 }

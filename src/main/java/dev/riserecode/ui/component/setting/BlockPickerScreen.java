@@ -1,7 +1,10 @@
 package dev.riserecode.ui.component.setting;
 
 import dev.riserecode.setting.BlockListSetting;
+import dev.riserecode.ui.component.KeyboardNavigation;
+import dev.riserecode.ui.component.UIComponent;
 import dev.riserecode.ui.theme.Theme;
+import dev.riserecode.util.ItemIcons;
 import dev.riserecode.util.RenderUtil;
 import java.util.List;
 import java.util.Locale;
@@ -16,7 +19,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
-import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.item.Items;
 
 /** Registry search with block icons, immediate selection and explicit preservation of unavailable IDs. */
@@ -48,7 +50,7 @@ public final class BlockPickerScreen extends Screen {
             }
             var block = BuiltInRegistries.BLOCK.getOptional(Identifier.parse(id)).orElse(null);
             names.put(id, block == null ? id : block.getName().getString());
-            icons.put(id, block == null || block.asItem() == Items.AIR ? ItemStack.EMPTY : new ItemStack(block.asItem()));
+            icons.put(id, block == null || block.asItem() == Items.AIR ? ItemStack.EMPTY : ItemIcons.of(block.asItem()));
         }
         filtered = registry;
     }
@@ -56,7 +58,7 @@ public final class BlockPickerScreen extends Screen {
     public static List<String> entityIds() {
         var ids = new java.util.ArrayList<String>();
         BuiltInRegistries.ENTITY_TYPE.forEach(type -> {
-            if (type == EntityTypes.PLAYER || type.canSummon() && type.getCategory() != net.minecraft.world.entity.MobCategory.MISC || type.canSummon() && SpawnEggItem.byId(type).isPresent()) {
+            if (type == EntityTypes.PLAYER || type.canSummon() && type.getCategory() != net.minecraft.world.entity.MobCategory.MISC || type.canSummon() && ItemIcons.spawnEgg(type).isPresent()) {
                 ids.add(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString());
             }
         });
@@ -64,14 +66,14 @@ public final class BlockPickerScreen extends Screen {
     }
     /** Spawn egg as the mob's icon; a few well-known entities without an egg get a matching item. */
     private static ItemStack entityIcon(EntityType<?> type) {
-        if (type == EntityTypes.PLAYER) { return new ItemStack(Items.PLAYER_HEAD); }
-        var egg = SpawnEggItem.byId(type);
-        if (egg.isPresent()) { return new ItemStack(egg.get().value()); }
-        if (type == EntityTypes.ARMOR_STAND) { return new ItemStack(Items.ARMOR_STAND); }
-        if (type == EntityTypes.IRON_GOLEM) { return new ItemStack(Items.IRON_BLOCK); }
-        if (type == EntityTypes.SNOW_GOLEM) { return new ItemStack(Items.CARVED_PUMPKIN); }
-        if (type == EntityTypes.WITHER) { return new ItemStack(Items.WITHER_SKELETON_SKULL); }
-        if (type == EntityTypes.ENDER_DRAGON) { return new ItemStack(Items.DRAGON_HEAD); }
+        if (type == EntityTypes.PLAYER) { return ItemIcons.of(Items.PLAYER_HEAD); }
+        var egg = ItemIcons.spawnEgg(type);
+        if (egg.isPresent()) { return ItemIcons.of(egg.get()); }
+        if (type == EntityTypes.ARMOR_STAND) { return ItemIcons.of(Items.ARMOR_STAND); }
+        if (type == EntityTypes.IRON_GOLEM) { return ItemIcons.of(Items.IRON_BLOCK); }
+        if (type == EntityTypes.SNOW_GOLEM) { return ItemIcons.of(Items.CARVED_PUMPKIN); }
+        if (type == EntityTypes.WITHER) { return ItemIcons.of(Items.WITHER_SKELETON_SKULL); }
+        if (type == EntityTypes.ENDER_DRAGON) { return ItemIcons.of(Items.DRAGON_HEAD); }
         return ItemStack.EMPTY;
     }
     private void filter() {
@@ -96,6 +98,11 @@ public final class BlockPickerScreen extends Screen {
         setting.setValue(values); changed.run();
         if (onlySelected) { filter(); }
     }
+    private void toggle(String id) {
+        setting.toggle(id); changed.run();
+        if (onlySelected) { int keep = scroll; filter(); scroll = Math.min(keep, Math.max(0, filtered.size() - 1)); }
+    }
+    private void toggleFilter() { onlySelected = !onlySelected; filter(); }
     private boolean overFilterButton(double x, double y) { return x >= left() + paneWidth() - 138 && x < left() + paneWidth() - 12 && y >= 38 && y < 56; }
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         graphics.fill(0, 0, width, height, 0xB30F1115);
@@ -108,7 +115,9 @@ public final class BlockPickerScreen extends Screen {
         int ax = left + w - 202;
         RenderUtil.drawRoundedRect(graphics, ax, 38, 58, 18, 6, overAllButton(mouseX, mouseY) ? 0x40FFFFFF : 0x30FFFFFF);
         RenderUtil.text(graphics, font, allSelected() ? "None" : "All", ax + 10, 43, 0.85, Theme.TEXT);
+        KeyboardNavigation.control(graphics, "all", new UIComponent.Bounds(ax, 38, 58, 18), 1, () -> allSelected() ? "Select none of the listed entries" : "Select all listed entries", this::toggleAll, null);
         int bx = left + w - 138;
+        KeyboardNavigation.control(graphics, "filter", new UIComponent.Bounds(bx, 38, 126, 18), 1, () -> "Selected only, " + (onlySelected ? "on" : "off"), this::toggleFilter, null);
         RenderUtil.drawRoundedRect(graphics, bx, 38, 126, 18, 6, onlySelected ? Theme.opacity(Theme.accent(), 0.55) : overFilterButton(mouseX, mouseY) ? 0x40FFFFFF : 0x30FFFFFF);
         RenderUtil.text(graphics, font, onlySelected ? "Selected only ✓" : "Selected only", bx + 8, 43, 0.85, Theme.TEXT);
         RenderUtil.text(graphics, font, setting.getValue().size() + " selected" + (setting.hasColors() ? " · Right-click = color" : "") + " · Escape to return", left + 12, height - 28, 0.85, Theme.SECONDARY);
@@ -117,6 +126,8 @@ public final class BlockPickerScreen extends Screen {
             int hovered = rowAt(mouseX, mouseY);
             for (int i = 0; i < rows() && i + scroll < filtered.size(); i++) {
                 String id = filtered.get(i + scroll); boolean selected = setting.getValue().contains(id); int y = TOP + i * ROW;
+                KeyboardNavigation.control(graphics, id, new UIComponent.Bounds(left + 8, y + 1, w - 16, ROW - 2), 1,
+                        () -> id + (setting.kind() == BlockListSetting.Kind.ENTITY ? ", mob, " : ", block, ") + (setting.getValue().contains(id) ? "selected" : "unselected"), () -> toggle(id), null);
                 if (selected) { RenderUtil.drawRoundedRect(graphics, left + 8, y + 1, w - 16, ROW - 2, 6, Theme.opacity(Theme.accent(), 0.18)); }
                 if (i + scroll == hovered) { RenderUtil.drawRoundedRect(graphics, left + 8, y + 1, w - 16, ROW - 2, 6, 0x18FFFFFF); }
                 var icon = icons.get(id);
@@ -135,7 +146,7 @@ public final class BlockPickerScreen extends Screen {
     }
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == 0 && overAllButton(event.x(), event.y())) { toggleAll(); return true; }
-        if (event.button() == 0 && overFilterButton(event.x(), event.y())) { onlySelected = !onlySelected; filter(); return true; }
+        if (event.button() == 0 && overFilterButton(event.x(), event.y())) { toggleFilter(); return true; }
         int index = rowAt(event.x(), event.y());
         if (index >= 0 && event.button() == 1 && setting.hasColors()) {
             String id = filtered.get(index);
@@ -147,9 +158,7 @@ public final class BlockPickerScreen extends Screen {
             return true;
         }
         if (index >= 0 && event.button() == 0) {
-            setting.toggle(filtered.get(index)); changed.run();
-            if (onlySelected) { int keep = scroll; filter(); scroll = Math.min(keep, Math.max(0, filtered.size() - 1)); }
-            return true;
+            toggle(filtered.get(index)); return true;
         }
         return super.mouseClicked(event, doubleClick);
     }

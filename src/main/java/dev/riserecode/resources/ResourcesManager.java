@@ -27,9 +27,11 @@ public final class ResourcesManager implements AutoCloseable {
     private volatile boolean busy;
     private String status = "Choose resources, then Apply";
     private Transaction transaction;
+    private CompletableFuture<ApplyResult> activeApply;
+    private Path rollbackDirectory;
     private static final class Transaction {
         final Path previous; final List<String> packs; final CompletableFuture<ApplyResult> result; final Consumer<Boolean> commit;
-        boolean recovering; Throwable failure;
+        ReloadRecovery recovery;
         Transaction(Path previous, List<String> packs, CompletableFuture<ApplyResult> result, Consumer<Boolean> commit) {
             this.previous = previous; this.packs = packs; this.result = result; this.commit = commit;
         }
@@ -37,6 +39,16 @@ public final class ResourcesManager implements AutoCloseable {
     public ResourcesManager(Path config, EventBus bus) {
         var format = SharedConstants.getCurrentVersion().packVersion(PackType.CLIENT_RESOURCES); major = format.major(); minor = format.minor();
         library = new ResourcesLibrary(config.resolve("resources/26.2"), major, minor);
+        try {
+            Path pointer = library.directory().resolve("active.json");
+            if (Files.isRegularFile(pointer)) {
+                var saved = ResourceIo.read(pointer);
+                String rollback = saved.has("rollback") ? saved.get("rollback").getAsString() : "";
+                if (rollback.matches("[a-f0-9-]{36}") && UUID.fromString(rollback).toString().equals(rollback)) {
+                    rollbackDirectory = library.directory().resolve("generations").resolve(rollback);
+                }
+            }
+        } catch (IOException | RuntimeException invalid) { dev.riserecode.Client.INSTANCE.getLogger().warn("Could not read resource rollback pointer", invalid); }
         failures = bus.subscribe(ResourceReloadFailureEvent.class, 100, false, event -> { if (reloadFailed(event.failure())) { event.cancel(); } });
         Path old = config.resolve("styles");
         if (Files.exists(old)) {
@@ -60,9 +72,15 @@ public final class ResourcesManager implements AutoCloseable {
         var mc = Minecraft.getInstance();
         if (!mc.isSameThread()) { throw new IllegalStateException("Resource selection belongs to the client thread"); }
         if (busy || closed || mc.gui.overlay() != null) { return CompletableFuture.completedFuture(new ApplyResult(false, "Wait for the current resource reload")); }
-        busy = true; status = "Preparing resources offline…"; var result = new CompletableFuture<ApplyResult>();
+        busy = true; status = "Preparing resources offline…"; var result = new CompletableFuture<ApplyResult>(); activeApply = result;
         ResourcesState previous = applied; boolean packChanged = !next.equals(previous) || !ResourcesPackSource.matches(next);
         library.work(() -> {
+            var retained = new java.util.HashSet<Path>();
+            Path active = ResourcesPackSource.directory();
+            if (active != null) { retained.add(active); }
+            if (rollbackDirectory != null) { retained.add(rollbackDirectory); }
+            try { GenerationRetention.prune(library.directory().resolve("generations"), retained); }
+            catch (IOException failure) { dev.riserecode.Client.INSTANCE.getLogger().warn("Could not reclaim unused resource generations", failure); }
             if (!packChanged || next.selected().isEmpty()) { return (Path) null; }
             library.verifySelection(next); var resources = library.compose(next);
             Path generation = library.directory().resolve("generations/" + UUID.randomUUID()); Files.createDirectories(generation);
@@ -90,45 +108,70 @@ public final class ResourcesManager implements AutoCloseable {
             if (error != null) { finish(result, false, ResourcesLibrary.message(error)); return; }
             if (mc.gui.overlay() != null) { finish(result, false, "Wait for the current resource reload"); return; }
             Path previousDirectory = ResourcesPackSource.directory();
+            Path previousRollback = rollbackDirectory;
             Consumer<Boolean> commit = success -> {
                 if (!success) { applied = previous; return; }
                 try {
                     applied = next;
-                    if (packChanged) { pointer(generation); }
+                    if (packChanged) { pointer(generation, previousDirectory); rollbackDirectory = previousDirectory; }
                     afterReload.run(); changed.run();
                 } catch (IOException | RuntimeException failure) {
                     applied = previous;
-                    if (packChanged) { try { pointer(previousDirectory); } catch (IOException restore) { failure.addSuppressed(restore); } }
+                    if (packChanged) { try { pointer(previousDirectory, previousRollback); rollbackDirectory = previousRollback; } catch (IOException restore) { failure.addSuppressed(restore); } }
                     throw new IllegalStateException(failure);
                 }
             };
             if (!packChanged) { try { commit.accept(true); finish(result, true, "Resources applied"); } catch (RuntimeException failure) { finish(result, false, ResourcesLibrary.message(failure)); } return; }
             transaction = new Transaction(previousDirectory, mc.getResourcePackRepository().getSelectedPacks().stream().map(net.minecraft.server.packs.repository.Pack::getId).toList(), result, commit);
+            configureRecovery(transaction, mc);
             ResourcesPackSource.select(generation); status = "Reloading resources…";
-            mc.reloadResourcePacks().whenComplete((ignored, failure) -> mc.execute(() -> {
-                if (transaction == null || transaction.result != result || transaction.recovering) { return; }
+            try { mc.reloadResourcePacks().whenComplete((ignored, failure) -> mc.execute(() -> {
+                if (transaction == null || transaction.result != result || transaction.recovery.recovering()) { return; }
                 if (failure != null) { reloadFailed(failure); return; }
                 try { commit.accept(true); transaction = null; finish(result, true, "Resources applied"); }
                 catch (RuntimeException commitFailure) { reloadFailed(commitFailure); }
-            }));
+            })); } catch (RuntimeException synchronousReload) { reloadFailed(synchronousReload); }
         }));
         return result;
     }
-    private void pointer(Path generation) throws IOException {
+    private void pointer(Path generation, Path rollback) throws IOException {
         var pointer = new JsonObject(); pointer.addProperty("generation", generation == null ? "" : generation.getFileName().toString());
+        pointer.addProperty("rollback", rollback == null ? "" : rollback.getFileName().toString());
         ResourceIo.write(library.directory().resolve("active.json"), pointer);
+    }
+    private void configureRecovery(Transaction pending, Minecraft mc) {
+        pending.recovery = new ReloadRecovery(mc::execute, () -> {
+            ResourcesPackSource.select(pending.previous);
+            mc.getResourcePackRepository().reload();
+            mc.getResourcePackRepository().setSelected(pending.packs);
+            mc.gui.setOverlay(null);
+            return mc.reloadResourcePacks();
+        }, outcome -> completeRecovery(pending, outcome));
+    }
+    private void completeRecovery(Transaction pending, ReloadRecovery.Outcome outcome) {
+        if (transaction != pending) { return; }
+        transaction = null;
+        pending.commit.accept(false);
+        String original = ResourcesLibrary.message(outcome.original());
+        if (outcome.restored()) {
+            finish(pending.result, false, "Previous resources restored: " + original);
+        } else {
+            finish(pending.result, false, "Resources recovery failed: " + ResourcesLibrary.message(outcome.recovery()) + " · Original failure: " + original);
+        }
     }
     /** Called by the Minecraft failure adapter before vanilla discards all selected packs. */
     public boolean reloadFailed(Throwable failure) {
-        Transaction t=transaction;if(t==null)return false;
-        if(t.recovering){transaction=null;t.commit.accept(false);finish(t.result,false,"Resources recovery failed: "+ResourcesLibrary.message(failure));return false;}
-        t.recovering=true;t.failure=failure;ResourcesPackSource.select(t.previous);
-        var mc=Minecraft.getInstance();mc.getResourcePackRepository().reload();mc.getResourcePackRepository().setSelected(t.packs);mc.gui.setOverlay(null);
-        mc.execute(()->mc.reloadResourcePacks().whenComplete((ignored,error)->mc.execute(()->{
-            if(transaction!=t)return;transaction=null;t.commit.accept(false);finish(t.result,false,"Previous resources restored: "+ResourcesLibrary.message(t.failure));
-        })));
-        return true;
+        return transaction != null && transaction.recovery.fail(failure);
     }
-    private void finish(CompletableFuture<ApplyResult> result,boolean success,String message){busy=false;status=message;result.complete(new ApplyResult(success,message));}
-    @Override public void close() { closed = true; failures.close(); library.close(); }
+    private void finish(CompletableFuture<ApplyResult> result,boolean success,String message){if(activeApply==result){activeApply=null;}busy=false;status=message;result.complete(new ApplyResult(success,message));}
+    @Override public void close() {
+        closed = true;
+        if (activeApply != null) { finish(activeApply, false, "Client stopped"); }
+        if (transaction != null) {
+            Transaction pending = transaction; transaction = null; pending.recovery.cancel();
+            ResourcesPackSource.select(pending.previous); pending.commit.accept(false);
+            finish(pending.result, false, "Client stopped during resource reload; prior selection retained");
+        }
+        failures.close(); library.close();
+    }
 }

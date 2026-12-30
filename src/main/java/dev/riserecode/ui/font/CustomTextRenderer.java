@@ -82,7 +82,7 @@ public final class CustomTextRenderer {
     private record Glyph(int cell, int width, int height, int xOffset, int yOffset, double advance) { }
     private static final class Face implements AutoCloseable {
         private final ByteBuffer data;
-        private final STBTTFontinfo info = STBTTFontinfo.malloc();
+        private final STBTTFontinfo info;
         private final float scale;
         private final double baseline;
         private final boolean pixel;
@@ -96,21 +96,25 @@ public final class CustomTextRenderer {
         private Face(byte[] bytes, boolean pixel) {
             validate(bytes);
             this.pixel = pixel;
-            data = MemoryUtil.memAlloc(bytes.length); data.put(bytes).flip();
-            if (!STBTruetype.stbtt_InitFont(info, data)) { info.free(); MemoryUtil.memFree(data); throw new IllegalArgumentException("Invalid TrueType font"); }
-            // Minecraftia's em includes unusually large ascender space. Normalize the visible
-            // capital height to the shared seven-unit menu/HUD cap, not its em box.
-            if (pixel) {
+            try (var allocation = new dev.riserecode.util.AllocationScope()) {
+                info = allocation.own(STBTTFontinfo.malloc(), STBTTFontinfo::free);
+                data = allocation.own(MemoryUtil.memAlloc(bytes.length), MemoryUtil::memFree); data.put(bytes).flip();
+                if (!STBTruetype.stbtt_InitFont(info, data)) { throw new IllegalArgumentException("Invalid TrueType font"); }
+                // Minecraftia's em includes unusually large ascender space. Normalize the visible
+                // capital height to the shared seven-unit menu/HUD cap, not its em box.
+                if (pixel) {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        var x0 = stack.mallocInt(1); var y0 = stack.mallocInt(1); var x1 = stack.mallocInt(1); var y1 = stack.mallocInt(1);
+                        STBTruetype.stbtt_GetCodepointBox(info, 'H', x0, y0, x1, y1);
+                        scale = (float) (7.0 * DENSITY / Math.max(1, y1.get(0) - y0.get(0)));
+                    }
+                } else { scale = STBTruetype.stbtt_ScaleForPixelHeight(info, 11 * DENSITY); }
                 try (MemoryStack stack = MemoryStack.stackPush()) {
                     var x0 = stack.mallocInt(1); var y0 = stack.mallocInt(1); var x1 = stack.mallocInt(1); var y1 = stack.mallocInt(1);
-                    STBTruetype.stbtt_GetCodepointBox(info, 'H', x0, y0, x1, y1);
-                    scale = (float) (7.0 * DENSITY / Math.max(1, y1.get(0) - y0.get(0)));
+                    STBTruetype.stbtt_GetCodepointBitmapBox(info, 'H', scale, scale, x0, y0, x1, y1);
+                    baseline = -y0.get(0) / (double) DENSITY;
                 }
-            } else { scale = STBTruetype.stbtt_ScaleForPixelHeight(info, 11 * DENSITY); }
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                var x0 = stack.mallocInt(1); var y0 = stack.mallocInt(1); var x1 = stack.mallocInt(1); var y1 = stack.mallocInt(1);
-                STBTruetype.stbtt_GetCodepointBitmapBox(info, 'H', scale, scale, x0, y0, x1, y1);
-                baseline = -y0.get(0) / (double) DENSITY;
+                allocation.commit();
             }
         }
         private static void validate(byte[] bytes) {
@@ -140,9 +144,9 @@ public final class CustomTextRenderer {
         }
         private void upload() {
             if (coverageView != null) { return; }
-            ByteBuffer distancePixels = MemoryUtil.memCalloc(SIDE * SIDE);
-            ByteBuffer coveragePixels = MemoryUtil.memCalloc(SIDE * SIDE);
-            try {
+            try (var allocation = new dev.riserecode.util.AllocationScope()) {
+                ByteBuffer distancePixels = allocation.own(MemoryUtil.memCalloc(SIDE * SIDE), MemoryUtil::memFree);
+                ByteBuffer coveragePixels = allocation.own(MemoryUtil.memCalloc(SIDE * SIDE), MemoryUtil::memFree);
                 int cell = 0;
                 for (int code = 32; code < 256; code++) {
                     bake(distancePixels, code, cell); bakeCoverage(coveragePixels, code, cell++);
@@ -150,11 +154,15 @@ public final class CustomTextRenderer {
                 for (int code : SYMBOLS.codePoints().toArray()) {
                     bake(distancePixels, code, cell); bakeCoverage(coveragePixels, code, cell++);
                 }
-                texture = uploadAtlas(distancePixels, "risecode font effects");
-                view = RenderSystem.getDevice().createTextureView(texture);
-                coverageTexture = uploadAtlas(coveragePixels, "risecode filled font");
-                coverageView = RenderSystem.getDevice().createTextureView(coverageTexture);
-            } finally { MemoryUtil.memFree(distancePixels); MemoryUtil.memFree(coveragePixels); }
+                try (var gpu = new dev.riserecode.util.AllocationScope()) {
+                    var effects = gpu.own(uploadAtlas(distancePixels, "risecode font effects"), GpuTexture::close);
+                    var effectsView = gpu.own(RenderSystem.getDevice().createTextureView(effects), GpuTextureView::close);
+                    var filled = gpu.own(uploadAtlas(coveragePixels, "risecode filled font"), GpuTexture::close);
+                    var filledView = gpu.own(RenderSystem.getDevice().createTextureView(filled), GpuTextureView::close);
+                    texture = effects; view = effectsView; coverageTexture = filled; coverageView = filledView;
+                    gpu.commit();
+                }
+            }
         }
         private static GpuTexture uploadAtlas(ByteBuffer pixels, String name) {
             GpuTexture atlas = RenderSystem.getDevice().createTexture(() -> name,
@@ -162,7 +170,7 @@ public final class CustomTextRenderer {
             try (GpuBuffer upload = RenderSystem.getDevice().createBuffer(() -> name + " upload", GpuBuffer.USAGE_COPY_SRC, pixels)) {
                 RenderSystem.getDevice().createCommandEncoder().copyBufferToTexture(upload.slice(), 0, 0, SIDE, SIDE, atlas, 0, 0, SIDE, SIDE, 0, 0);
                 return atlas;
-            } catch (RuntimeException failure) { atlas.close(); throw failure; }
+            } catch (RuntimeException | Error failure) { atlas.close(); throw failure; }
         }
         /** Filled coverage retains fine stems/counters which a coarse SDF can erase.
          * The transparent gutter prevents adjacent atlas cells bleeding into the glyph.
@@ -233,23 +241,45 @@ public final class CustomTextRenderer {
                     for(int y=0;y<gh.get(0);y++){for(int x=0;x<gw.get(0);x++){int px=left+x,py=top+y;if(px>=0&&px<w&&py>=0&&py<h){int index=py*w+px;pixels.put(index,(byte)Math.max(pixels.get(index)&255,bitmap.get(y*gw.get(0)+x)&255));}}}
                 }finally{STBTruetype.stbtt_FreeBitmap(bitmap);}
             }
-            GpuTexture texture=RenderSystem.getDevice().createTexture(()->"risecode title coverage",GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,GpuFormat.R8_UNORM,w,h,1,1);
-            try(GpuBuffer upload=RenderSystem.getDevice().createBuffer(()->"risecode title upload",GpuBuffer.USAGE_COPY_SRC,pixels)){
-                RenderSystem.getDevice().createCommandEncoder().copyBufferToTexture(upload.slice(),0,0,w,h,texture,0,0,w,h,0,0);
-            }catch(RuntimeException error){texture.close();throw error;}
-            BrandRaster result=new BrandRaster(texture,RenderSystem.getDevice().createTextureView(texture),w,h,density);
-            if(BRANDS.size()>=8){BrandKey first=BRANDS.keySet().iterator().next();BRANDS.remove(first).close();}BRANDS.put(key,result);return result;
+            try(var gpu=new dev.riserecode.util.AllocationScope()) {
+                GpuTexture texture=gpu.own(RenderSystem.getDevice().createTexture(()->"risecode title coverage",GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,GpuFormat.R8_UNORM,w,h,1,1),GpuTexture::close);
+                try(GpuBuffer upload=RenderSystem.getDevice().createBuffer(()->"risecode title upload",GpuBuffer.USAGE_COPY_SRC,pixels)){
+                    RenderSystem.getDevice().createCommandEncoder().copyBufferToTexture(upload.slice(),0,0,w,h,texture,0,0,w,h,0,0);
+                }
+                var view=gpu.own(RenderSystem.getDevice().createTextureView(texture),GpuTextureView::close);
+                BrandRaster result=new BrandRaster(texture,view,w,h,density);
+                if(BRANDS.size()>=8){BrandKey first=BRANDS.keySet().iterator().next();BRANDS.remove(first).close();}BRANDS.put(key,result);gpu.commit();return result;
+            }
         }finally{MemoryUtil.memFree(pixels);}
     }
     private CustomTextRenderer() { }
     public static void configure(ThemeManager value) { manager = value; }
     public static boolean prepareNativeBitmap(Path config,Path root) throws IOException {return BitmapPackFont.prepareNative(config,root);}
     private static String base(ThemeManager.Typeface font) { return font.name().toLowerCase(Locale.ROOT); }
+    private static OptionalFontDownload optionalFont;
+    public static void retryOptionalFont() {
+        if (optionalFont != null) { optionalFont.close(); optionalFont = null; }
+        FAILURES.remove("qraftys_pack"); AVAILABLE.remove(ThemeManager.Typeface.QRAFTYS);
+        if (manager != null && selected() == ThemeManager.Typeface.QRAFTYS) { requestOptionalFont(); }
+    }
+    private static void requestOptionalFont() {
+        if (manager == null || optionalFont != null) { return; }
+        var download = new OptionalFontDownload(); optionalFont = download;
+        download.request(manager.getFontDirectory()).whenComplete((path, failure) -> net.minecraft.client.Minecraft.getInstance().execute(() -> {
+            if (optionalFont != download) { return; }
+            AVAILABLE.remove(ThemeManager.Typeface.QRAFTYS);
+            if (failure == null) {
+                FAILURES.remove("qraftys_pack");
+                var client = net.minecraft.client.Minecraft.getInstance();
+                if (selected() == ThemeManager.Typeface.QRAFTYS && client.gui.overlay() == null) { client.reloadResourcePacks(); }
+            }
+        }));
+    }
     public static boolean available(ThemeManager.Typeface font) {
         return AVAILABLE.computeIfAbsent(font, CustomTextRenderer::findAvailable);
     }
     private static boolean findAvailable(ThemeManager.Typeface font) {
-        if (font == ThemeManager.Typeface.QRAFTYS) { return CustomTextRenderer.class.getResource("/assets/riserecode/textures/font/qraftys.png") != null; }
+        if (font == ThemeManager.Typeface.QRAFTYS) { return manager != null && BitmapPackFont.find(manager.getDirectory()) != null; }
         String file = base(font) + "_regular.ttf";
         return CustomTextRenderer.class.getResource("/assets/riserecode/font/" + file) != null
                 || manager != null && (Files.isRegularFile(manager.getFontDirectory().resolve(file))
@@ -259,8 +289,8 @@ public final class CustomTextRenderer {
         ThemeManager.Typeface chosen = selected();
         if (chosen == ThemeManager.Typeface.QRAFTYS) {
             if (FAILURES.containsKey("qraftys_pack")) { return "Invalid Qraftys pack · using Inter"; }
-            return available(chosen) ? "Qraftys original bitmap · bundled offline"
-                    : "Add Qraftys ZIP to resourcepacks · using Inter";
+            return available(chosen) ? "Qraftys resource-pack glyphs · local cache"
+                    : optionalFont == null ? "Qraftys downloads when selected · using Inter" : optionalFont.status();
         }
         if (FAILURES.containsKey(base(chosen) + "_regular")) { return "Invalid " + base(chosen) + " font · using Inter"; }
         return available(chosen) ? "STB 8× filled glyphs · live preview"
@@ -270,6 +300,7 @@ public final class CustomTextRenderer {
         return manager == null ? ThemeManager.Typeface.INTER : manager.choice("Font Selection", ThemeManager.Typeface.class);
     }
     private static BitmapPackFont bitmap() {
+        if (selected() == ThemeManager.Typeface.QRAFTYS && !available(selected())) { requestOptionalFont(); return null; }
         if (selected() == ThemeManager.Typeface.QRAFTYS && bitmap != null) { return bitmap; }
         if (selected() != ThemeManager.Typeface.QRAFTYS || !available(selected()) || FAILURES.containsKey("qraftys_pack")) { return null; }
         if (bitmap == null) {
@@ -508,6 +539,7 @@ public final class CustomTextRenderer {
         }}finally{dev.riserecode.ui.render.UiBatch.end();}
     }
     public static void close() {
+        if (optionalFont != null) { optionalFont.close(); optionalFont = null; }
         dev.riserecode.ui.render.UiBatch.clearPlans();
         BRANDS.values().forEach(BrandRaster::close);BRANDS.clear();
         LAYOUTS.clear();FALLBACKS.clear(); generation++;

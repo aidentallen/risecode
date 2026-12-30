@@ -19,7 +19,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /** Themed, live material editor using normal RiseCode color pickers and numeric inputs. */
-public final class GlassEditorScreen extends Screen {
+public final class GlassEditorScreen extends Screen implements KeyboardNavigation.PageScrollable {
     private record Row(Setting<?> setting,UIComponent control) { }
     private record Section(SettingsSection header,List<Row> rows) { }
     private final GlassModule module;
@@ -29,6 +29,11 @@ public final class GlassEditorScreen extends Screen {
     private final ActionButton done,reset;
     private final List<UIComponent> hitControls=new ArrayList<>();
     private UIComponent captured;
+    private final Object[] previewFocus={new Object(),new Object(),new Object()};
+    private final UIComponent.Bounds[] previewControls=new UIComponent.Bounds[3];
+    private boolean fullPreview;
+    private final ActionButton viewToggle=new ActionButton(()->fullPreview?"Settings":"Preview",()->{FocusedInput.commit();release();fullPreview=!fullPreview;});
+    public void showPreview(boolean value){fullPreview=value;}
     private boolean rotating;
     private double rotation=155,tilt=0,zoom=1,scroll,maxScroll;
     private double panelX,panelY,panelWidth,panelHeight,previewX,previewY,previewW,previewH;
@@ -62,7 +67,7 @@ public final class GlassEditorScreen extends Screen {
         sections.add(new Section(new SettingsSection("glass:"+name,name,()->{release();FocusedInput.commit();}),List.copyOf(rows)));
     }
     private static <E extends Enum<E>> UIComponent enumControl(EnumSetting<E> setting,Runnable change){return new EnumSelector<>(setting,change);}
-    private static double rowHeight(Row row){return row.control() instanceof ColorPicker p?p.getPreferredHeight()+5:row.setting() instanceof DoubleSetting?32:23;}
+    private static double rowHeight(Row row){return SettingMetrics.height(row.control(),23)+5;}
     @Override public void extractBackground(GuiGraphicsExtractor g,int x,int y,float partial) { }
     @Override public boolean isPauseScreen(){return false;}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float partial){
@@ -99,6 +104,16 @@ public final class GlassEditorScreen extends Screen {
         maxScroll=Math.max(0,y+scroll-panelY-panelHeight+6);scroll=Math.clamp(scroll,0,maxScroll);
         var state=previewState(partial);
         g.entity(state,(float)(Math.min(previewW*.34,previewH*.40)*zoom),new Vector3f(),new Quaternionf().rotateZ((float)Math.PI).rotateX((float)Math.toRadians(tilt)).rotateY((float)Math.toRadians(rotation)),null,(int)previewX,(int)previewY,(int)(previewX+previewW),(int)(previewY+previewH));
+        String[] previewLabels={"Rotation","Tilt","Zoom"};
+        for(int i=0;i<3;i++) {
+            final int axis=i;
+            double controlY=previewY+26+i*16;
+            KeyboardNavigation.control(g,previewFocus[i],new UIComponent.Bounds(previewX+8,controlY,previewW-16,15),1,
+                    () -> "Glass preview, "+previewLabels[axis]+", "+(axis==0?rotation:axis==1?tilt:zoom),
+                    () -> {if(axis==0){rotation=155;}else if(axis==1){tilt=0;}else{zoom=1;}},
+                    direction -> {if(axis==0){rotation+=direction*15;}else if(axis==1){tilt=Math.clamp(tilt+direction*5,-35,35);}else{zoom=Math.clamp(zoom+direction*.08,.5,1.6);}});
+            RenderUtil.text(g,font,previewLabels[i]+" · arrows",previewX+12,controlY+3,.6,Theme.SECONDARY);
+        }
         RenderUtil.text(g,font,"Drag to rotate · Scroll to zoom",previewX+8,previewY+8,.7,Theme.TEXT);
         RenderUtil.text(g,font,minecraft.player==null?"Sample loadout":"Your skin & equipment",previewX+8,previewY+previewH-16,.7,Theme.TEXT);
         RenderUtil.text(g,font,RenderUtil.ellipsize(font,module.status(),(width-190)/.65),16,height-23,.65,Theme.SECONDARY);
@@ -125,6 +140,8 @@ public final class GlassEditorScreen extends Screen {
         if(slot!=null)components.set(net.minecraft.core.component.DataComponents.EQUIPPABLE,net.minecraft.world.item.equipment.Equippable.builder(slot).setAsset(net.minecraft.world.item.equipment.EquipmentAssets.DIAMOND).build());
         return new ItemStack(net.minecraft.core.Holder.direct(item,components.build()),1);
     }
+    public List<UIComponent> getControls(){return sections.stream().flatMap(section->section.rows().stream()).map(Row::control).toList();}
+    private void resetPreviewAxis(int axis){if(axis==0){rotation=155;}else if(axis==1){tilt=0;}else{zoom=1;}}
     public double rotation(){return rotation;}
     public double zoom(){return zoom;}
     private boolean previewContains(double x,double y){return x>=previewX&&x<previewX+previewW&&y>=previewY&&y<previewY+previewH;}
@@ -139,6 +156,7 @@ public final class GlassEditorScreen extends Screen {
     @Override public boolean mouseDragged(MouseButtonEvent e,double dx,double dy){if(rotating){rotation+=dx*.8;tilt=Math.clamp(tilt+dy*.4,-35,35);return true;}return captured!=null&&captured.mouseDragged(e.x(),e.y(),e.button());}
     @Override public boolean mouseReleased(MouseButtonEvent e){boolean result=rotating||captured!=null;release();done.mouseReleased(e.x(),e.y(),e.button());reset.mouseReleased(e.x(),e.y(),e.button());return result;}
     private void release(){rotating=false;if(captured!=null){captured.mouseReleased(0,0,0);captured=null;}}
+    @Override public void scrollPage(int direction){FocusedInput.commit();scroll=Math.clamp(scroll+direction*Math.max(40,panelHeight*.8),0,maxScroll);}
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double vertical){if(previewContains(x,y)){zoom=Math.clamp(zoom+vertical*.08,.5,1.6);return true;}if(x>=panelX&&x<panelX+panelWidth){scroll=Math.clamp(scroll-vertical*30,0,maxScroll);FocusedInput.commit();return true;}return false;}
     @Override public boolean charTyped(CharacterEvent e){return FocusedInput.character(e);}
     @Override public boolean keyPressed(KeyEvent e){if(FocusedInput.key(e,()->minecraft.keyboardHandler.getClipboard(),v->minecraft.keyboardHandler.setClipboard(v)))return true;return super.keyPressed(e);}

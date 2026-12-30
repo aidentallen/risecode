@@ -62,6 +62,29 @@ public final class ClientIntegrationTest implements FabricClientGameTest {
         if(Boolean.getBoolean("riserecode.maceOnly")){MaceIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.seedCrackerOnly")){SeedCrackerIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.glassOnly")){GlassIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewBbeOnly")){ReviewBbeIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewResourcesOnly")){ReviewResourcesIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewFrameOnly")){ReviewFrameIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewCollectionOnly")){ReviewCollectionIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewGpuOnly")){ReviewGpuIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewOverlayOnly")){ReviewOverlayIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.reviewRaceOnly")){ReviewRaceIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uiButtonsOnly")){UiButtonRollbackIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxFollowupOnly")){UxReviewFollowupIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxAsyncOnly")){UxAsyncRecoveryIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxTooltipOnly")){UxTooltipIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxInteractiveOnly")){UxInteractiveReviewTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxPolishOnly")){UxPolishIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxMapOnly")){UxNativeWorkflowIntegrationTest.runMap(context);return;}
+        if(Boolean.getBoolean("riserecode.uxNativeOnly")){UxNativeWorkflowIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxRefinementOnly")){UxRefinementIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxPerformanceOnly")){UxPerformanceTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxCompletionOnly")){UxCompletionIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxRecoveryOnly")){UxRecoveryIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxNestedOnly")){UxNestedIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxViewportOnly")){UxViewportIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.uxJourneyOnly")){UxJourneyIntegrationTest.run(context);return;}
+        if(Boolean.getBoolean("riserecode.keyboardReviewOnly")){KeyboardReviewIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.flyOnly")){FlyIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.hotbarOnly")){HotbarPrivacyIntegrationTest.run(context);return;}
         if(Boolean.getBoolean("riserecode.panoramaOnly")){PanoramaIntegrationTest.run(context);return;}

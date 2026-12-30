@@ -43,9 +43,10 @@ public final class ClientSettingsPopup extends UIComponent {
     private double pointerY(double my){double bottom=popup.y()+popup.height();return bottom+(my-bottom-entranceOffset())/popupScale();}
     public Bounds rowBounds(int i){return new Bounds(popup.x()+6,popup.y()+8+i*22,popup.width()-12,ButtonMetrics.HEIGHT);}
     public void viewport(double w,double h){maxWidth=w;maxHeight=h;}
-    public void toggle(){open=!open;opening.animateTo(open?1:0);if(open){FocusedInput.commit();}else{Client.INSTANCE.getKeybindManager().cancelCapture();}}
+    public void toggle(){open=!open;opening.animateTo(open?1:0);if(open){FocusedInput.commit();announce();}else{Client.INSTANCE.getKeybindManager().cancelCapture();}}
     public void close(){open=false;opening.animateTo(0);Client.INSTANCE.getKeybindManager().cancelCapture();}
     private static boolean inside(Bounds b,double px,double py){return px>=b.x()&&px<b.x()+b.width()&&py>=b.y()&&py<b.y()+b.height();}
+    private void announce(){Minecraft.getInstance().getNarrator().saySystemNow(label(selected)+", "+value(selected)+". Up or Down to navigate, Enter to activate, Right for details, Escape to close.");}
     private String label(int row){
         var client=Client.INSTANCE;var prefs=client.getClientPreferences();var keys=client.getKeybindManager();
         return switch(row){case 0->"Profiles";case 1->"Friends";case 2->"Client Sounds";case 3->"Command Suggestions";case 4->"Discord Activity";case 5->keys.isMenuCapturing()?"Press a key · Esc cancels":"Menu Keybind";case 6->"GUI Scale";default->"Performance";};
@@ -87,9 +88,9 @@ public final class ClientSettingsPopup extends UIComponent {
         switch(row){
             case 0->{close();owner.selectPage(ClickGui.Page.PROFILES);}
             case 1->{close();owner.selectPage(ClickGui.Page.FRIENDS);}
-            case 2->{if(setting){panel(ClientSettingsScreen.Section.SOUNDS);}else{prefs.sounds.setValue(!prefs.sounds.getValue());}}
+            case 2->panel(ClientSettingsScreen.Section.SOUNDS);
             case 3->prefs.suggestions.setValue(!prefs.suggestions.getValue());
-            case 4->{if(setting){panel(ClientSettingsScreen.Section.DISCORD);}else{prefs.discord.setValue(!prefs.discord.getValue());}}
+            case 4->panel(ClientSettingsScreen.Section.DISCORD);
             case 5->Client.INSTANCE.getKeybindManager().beginMenuCapture();
             case 6->panel(ClientSettingsScreen.Section.SCALE);
             default->panel(ClientSettingsScreen.Section.PERFORMANCE);

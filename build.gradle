@@ -213,6 +213,30 @@ loom.runs.clientGameTest {
     if (providers.gradleProperty('seedCrackerOnly').isPresent()) { vmArg '-Driserecode.seedCrackerOnly=true' }
     if (providers.gradleProperty('seedCrackerRecovery').isPresent()) { vmArg '-Driserecode.seedCrackerRecovery=true' }
     if (providers.gradleProperty('glassOnly').isPresent()) { vmArg '-Driserecode.glassOnly=true' }
+    if (providers.gradleProperty('requireNarrator').isPresent()) { vmArg '-Driserecode.requireNarrator=true' }
+    if (providers.gradleProperty('reviewBbeOnly').isPresent()) { vmArg '-Driserecode.reviewBbeOnly=true' }
+    if (providers.gradleProperty('reviewResourcesOnly').isPresent()) { vmArg '-Driserecode.reviewResourcesOnly=true'; vmArg '-Dorg.lwjgl.util.DebugAllocator=true' }
+    if (providers.gradleProperty('reviewFrameOnly').isPresent()) { vmArg '-Driserecode.reviewFrameOnly=true'; vmArg '-Driserecode.guiPerformanceOnly=true'; vmArg '-Driserecode.guiEvidence='+providers.gradleProperty('guiEvidence').getOrElse(layout.projectDirectory.dir('upgrade-evidence/review-loop/round5-frame').asFile.absolutePath); vmArg '-Xmx4G'; vmArg '-XX:ActiveProcessorCount=8' }
+    if (providers.gradleProperty('reviewCollectionOnly').isPresent()) { vmArg '-Driserecode.reviewCollectionOnly=true' }
+    if (providers.gradleProperty('reviewGpuOnly').isPresent()) { vmArg '-Driserecode.reviewGpuOnly=true'; vmArg '-Dorg.lwjgl.util.DebugAllocator=true' }
+    if (providers.gradleProperty('reviewOverlayOnly').isPresent()) { vmArg '-Driserecode.reviewOverlayOnly=true' }
+    if (providers.gradleProperty('reviewRaceOnly').isPresent()) { vmArg '-Driserecode.reviewRaceOnly=true' }
+    if (providers.gradleProperty('uiButtonsOnly').isPresent()) { vmArg '-Driserecode.uiButtonsOnly=true' }
+    if (providers.gradleProperty('uxFollowupOnly').isPresent()) { vmArg '-Driserecode.uxFollowupOnly=true' }
+    if (providers.gradleProperty('uxAsyncOnly').isPresent()) { vmArg '-Driserecode.uxAsyncOnly=true' }
+    if (providers.gradleProperty('uxTooltipOnly').isPresent()) { vmArg '-Driserecode.uxTooltipOnly=true' }
+    if (providers.gradleProperty('uxInteractiveOnly').isPresent()) { vmArg '-Driserecode.uxInteractiveOnly=true'; if (providers.gradleProperty('uxInteractiveDir').isPresent()) { vmArg '-Driserecode.uxInteractiveDir='+providers.gradleProperty('uxInteractiveDir').get() } }
+    if (providers.gradleProperty('uxPolishOnly').isPresent()) { vmArg '-Driserecode.uxPolishOnly=true' }
+    if (providers.gradleProperty('uxMapOnly').isPresent()) { vmArg '-Driserecode.uxMapOnly=true' }
+    if (providers.gradleProperty('uxNativeOnly').isPresent()) { vmArg '-Driserecode.uxNativeOnly=true' }
+    if (providers.gradleProperty('uxRefinementOnly').isPresent()) { vmArg '-Driserecode.uxRefinementOnly=true' }
+    if (providers.gradleProperty('uxPerformanceOnly').isPresent()) { vmArg '-Driserecode.uxPerformanceOnly=true'; for(key in ['uxPerfLabel','uxPerfEvidence','uxPerfCap']) {if(providers.gradleProperty(key).isPresent()) {vmArg '-Driserecode.'+key+'='+providers.gradleProperty(key).get()}} }
+    if (providers.gradleProperty('uxCompletionOnly').isPresent()) { vmArg '-Driserecode.uxCompletionOnly=true' }
+    if (providers.gradleProperty('uxRecoveryOnly').isPresent()) { vmArg '-Driserecode.uxRecoveryOnly=true' }
+    if (providers.gradleProperty('uxNestedOnly').isPresent()) { vmArg '-Driserecode.uxNestedOnly=true' }
+    if (providers.gradleProperty('uxViewportOnly').isPresent()) { vmArg '-Driserecode.uxViewportOnly=true' }
+    if (providers.gradleProperty('uxJourneyOnly').isPresent()) { vmArg '-Driserecode.uxJourneyOnly=true' }
+    if (providers.gradleProperty('keyboardReviewOnly').isPresent()) { vmArg '-Driserecode.keyboardReviewOnly=true' }
     if (providers.gradleProperty('flyOnly').isPresent()) { vmArg '-Driserecode.flyOnly=true' }
     if (providers.gradleProperty('hotbarOnly').isPresent()) { vmArg '-Driserecode.hotbarOnly=true' }
     if (providers.gradleProperty('panoramaOnly').isPresent()) { vmArg '-Driserecode.panoramaOnly=true' }
@@ -249,12 +273,13 @@ loom.runs.clientGameTest {
 // they remain local to development and never enter either distributable JAR.
 tasks.named('runClientGameTest') {
     doFirst {
-        if (providers.gradleProperty('resourcesOnly').isPresent() || providers.gradleProperty('remediationOnly').isPresent() || providers.gradleProperty('release016Only').isPresent()) {
+        if (providers.gradleProperty('uxMapOnly').isPresent() || providers.gradleProperty('uiButtonsOnly').isPresent() || providers.gradleProperty('uxFollowupOnly').isPresent() || providers.gradleProperty('uxAsyncOnly').isPresent() || providers.gradleProperty('uxTooltipOnly').isPresent() || providers.gradleProperty('uxInteractiveOnly').isPresent() || providers.gradleProperty('uxPolishOnly').isPresent() || providers.gradleProperty('uxNativeOnly').isPresent() || providers.gradleProperty('uxRefinementOnly').isPresent() || providers.gradleProperty('uxPerformanceOnly').isPresent() || providers.gradleProperty('uxCompletionOnly').isPresent() || providers.gradleProperty('uxRecoveryOnly').isPresent() || providers.gradleProperty('uxNestedOnly').isPresent() || (providers.gradleProperty('uxJourneyOnly').isPresent() && providers.gradleProperty('resourcesOffline').isPresent()) || providers.gradleProperty('resourcesOnly').isPresent() || providers.gradleProperty('reviewResourcesOnly').isPresent() || providers.gradleProperty('remediationOnly').isPresent() || providers.gradleProperty('release016Only').isPresent()) {
             copy { from providers.gradleProperty('resourcesCacheDir').getOrElse('.tooling/resources-cache/26.2'); into clientTestDirectory+'/config/riserecode/resources/26.2' }
         }
         if (providers.gradleProperty('withEntityFeatures').isPresent()) { copy { from fileTree('dependencies') { include 'entity_model_features-*.jar', 'entity_texture_features-*.jar' }; into clientTestDirectory+'/mods' } }
         if (providers.gradleProperty('withBaritone').isPresent()) { copy { from 'dependencies/baritone-api-fabric-1.19.0.jar'; into clientTestDirectory+'/mods' } }
         if (providers.gradleProperty('withShaderPack').isPresent()) { copy { from providers.gradleProperty('testShaderPacksDir').getOrElse('/home/toast/.local/share/ModrinthApp/profiles/Fabric 26.2/shaderpacks') + '/' + providers.gradleProperty('testShaderPack').getOrElse('ComplementaryUnbound_r5.9.3.zip'); into clientTestDirectory+'/shaderpacks' } }
+        if (providers.gradleProperty('withBbe').isPresent()) { copy { from 'dependencies/bbe-fabric-1.3.9+mc26.2-mod.jar'; into clientTestDirectory+'/mods' } }
         if (providers.gradleProperty('rendererStack').isPresent()) { copy { from fileTree('dependencies') { include 'sodium-fabric-*.jar'; if (!providers.gradleProperty('withoutIris').isPresent()) { include 'iris-fabric-*.jar' } }; into clientTestDirectory+'/mods' } }
         if (providers.gradleProperty('installedStack').isPresent()) {
             copy {
@@ -305,3 +330,34 @@ tasks.register('baseFinderCheck',JavaExec){dependsOn testClasses;classpath=sourc
 tasks.named('check'){dependsOn 'baseFinderCheck'}
 if (providers.gradleProperty('baseFinderOnly').isPresent()) { loom.runs.clientGameTest.vmArg '-Driserecode.baseFinderOnly=true' }
 if (providers.gradleProperty('liquidGlassOnly').isPresent()) { loom.runs.clientGameTest.vmArg '-Driserecode.liquidGlassOnly=true' }
+
+// Regression tests for whole-repository review safety boundaries.
+tasks.register('reviewSafetyCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.riserecode.ReviewSafetyChecks'
+}
+tasks.register('releaseGuardsCheck', Exec) {
+    commandLine 'python3', '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', 'test_*.py'
+}
+tasks.named('check') { dependsOn 'reviewSafetyCheck', 'releaseGuardsCheck' }
+tasks.register('reviewPersistenceCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.riserecode.ReviewPersistenceChecks'
+}
+tasks.named('check') { dependsOn 'reviewPersistenceCheck' }
+tasks.register('resourceMemoryCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.riserecode.ResourceMemoryChecks'
+    maxHeapSize = '512m'
+}
+tasks.named('check') { dependsOn 'resourceMemoryCheck' }
+
+// Release archives must be stable across clean, identical source builds.
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    includeEmptyDirs = false
+}
