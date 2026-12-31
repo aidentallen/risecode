@@ -50,9 +50,10 @@ Fonts, local overrides, and their licenses are described in
 
 ## Maps, waypoints, and death history
 
-**M** opens the world map; **B** adds a waypoint at your location. Both shortcuts
-can be changed in Minecraft Controls. The map and waypoint manager work
-independently of the Minimap and Waypoints overlay toggles.
+**M** opens the world map while the **WorldMap** module is on, which is the
+default; **B** adds a waypoint at your location. Both shortcuts can be changed in
+Minecraft Controls. The map and waypoint manager work independently of the Minimap
+and Waypoints overlay toggles.
 
 Use Auto, Surface, or Cave mode, with manual altitude layers when needed. The
 world map supports fullscreen and movable panel layouts, pan, zoom, and dimension
