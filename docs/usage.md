@@ -50,14 +50,25 @@ Fonts, local overrides, and their licenses are described in
 
 ## Maps, waypoints, and death history
 
-**M** opens the world map; **B** adds a waypoint at your location. Both shortcuts
-can be changed in Minecraft Controls. The map and waypoint manager work
-independently of the Minimap and Waypoints overlay toggles.
+**M** opens the world map while the **WorldMap** module is on, which is the
+default; **B** adds a waypoint at your location. Both shortcuts can be changed in
+Minecraft Controls. The map and waypoint manager work independently of the Minimap
+and Waypoints overlay toggles.
 
 Use Auto, Surface, or Cave mode, with manual altitude layers when needed. The
 world map supports fullscreen and movable panel layouts, pan, zoom, and dimension
 selection. The minimap uses the HUD editor for placement and scale, with circular
 or square presentation.
+
+A new waypoint is stored only when you press **Save**; Cancel and Escape leave
+nothing behind. **Show reached** also decides whether reached death points appear
+in the world. If `waypoints.json` cannot be read, it is renamed to
+`waypoints.damaged-<time>.json` next to the original and a new list starts, so
+the damaged file stays available for repair.
+
+The waypoint manager and the waypoint key page work without a mouse: Tab and
+Shift+Tab move between controls, Enter or Space presses one, and Page Up and Page
+Down scroll. The map screens follow Font Scale as far as the window has room.
 
 Terrain recording uses only information received by the client and defaults on
 while connected. **Map settings** can turn it off. Exploration persists per
@@ -137,6 +148,26 @@ resume automatically.
 
 AutoTool uses hotbar tools by default. **Inventory Tools** opts into synchronized
 inventory swaps. FastBreak defaults to 1× progress with no inter-block delay.
+
+### Combat, placement and view modules
+
+These modules change what you do or what you see in ways many servers forbid.
+They are off by default.
+
+| Module | What it does |
+| :--- | :--- |
+| AimLock | Turns the view to a target inside **FOV** and **Range**. The FOV is the full width of the cone. When the target is gone, the view stays where it is. |
+| AutoBow | Releases a bow you are drawing at the chosen power, or only when the shot would hit a selected target. **Aim Assist** also aims and leads the target; its FOV counts degrees to either side. |
+| Criticals | Sends a tiny hop before a ground hit so that it is critical. It does nothing while you sprint, before the attack is charged, or against things that cannot take critical hits. |
+| MaceAssist | Picks a target while you fall, aims, swaps to the mace and strikes. **Shield Combo** breaks a raised shield with an axe first. The wind charge launch has its own key and is unbound by default. |
+| Reach | Extends the distance at which you can target and hit entities. The server still decides whether a hit counts. |
+| Cage | Right click a player (or a mob, with **Mobs**) while holding obsidian to wall it in. It places at most **Blocks Per Tick**, waits for the server's answer before it retries a position, and skips positions something stands in. |
+| AirPlace | Places blocks in mid air at **Distance** and shows an outline where the block would go. |
+| FastPlace | Shortens the delay between placements while you hold right click. |
+| LowFire | Moves the fire overlay down the screen while you burn. |
+| Xray | Hides every block except the ones you pick and lights those fully. Water and lava follow the same list. It only shows ores the server has really sent; servers with anti-xray send false ones. |
+| ArmorHud | Shows your armor and its durability. Move and scale it in the HUD editor. |
+
 Trajectory previews show deterministic centerlines; random spread and future
 entity movement can change the impact. BetterChat retains original signed
 entries and annotates duplicate counts without discarding them.

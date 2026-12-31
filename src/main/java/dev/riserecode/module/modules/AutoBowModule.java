@@ -41,7 +41,7 @@ public final class AutoBowModule extends Module {
     private final EnumSetting<RotationManager.Mode> aimMode = register(new EnumSetting<>("Aim Mode", "Snap to the target or turn smoothly", RotationManager.Mode.SMOOTH));
     private final DoubleSetting aimSpeed = register(DoubleSetting.extended("Aim Speed", "Degrees per second when turning smoothly", 540, 60, 1440));
     private final DoubleSetting aimRange = register(DoubleSetting.extended("Aim Range", "Maximum target distance in blocks", 40, 8, 80));
-    private final DoubleSetting aimFov = register(DoubleSetting.extended("Aim FOV", "Only targets within this angle of your view", 60, 10, 180));
+    private final DoubleSetting aimFov = register(DoubleSetting.extended("Aim FOV", "Only targets at most this many degrees away from the crosshair", 60, 10, 180));
     private final BooleanSetting lockTarget = register(new BooleanSetting("Lock Target", "Stay on one target until it is dead or out of range", true));
     private LivingEntity locked;
     private final Minecraft mc;
@@ -79,7 +79,7 @@ public final class AutoBowModule extends Module {
         if (target == null) { releaseAim(); return; }
         desired = solve(player, target);
         if (desired == null) { releaseAim(); return; }
-        if (lease == null) { lease = rotations.acquire(this, 40); }
+        if (lease == null) { lease = rotations.acquire(this, 40, RotationManager.Release.KEEP); }
         lease.request(desired, aimMode.getValue(), aimSpeed.getValue());
     }
 

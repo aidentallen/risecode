@@ -8,6 +8,26 @@ Historical entries were recovered from retained source/JAR artifacts and develop
 documentation. Their notes identify provenance and missing history; original dates
 and development commits are not invented.
 
+## [0.31.0-beta.1](docs/releases/v0.31.0-beta.1.md) — Client review fixes (2026-12-31)
+
+- Xray shows buried ores fully lit, also with Sodium, and water and lava follow
+  the block list. Before, only ores next to air appeared.
+- AimLock, AutoBow and the MaceAssist aim leave the view where it is when they let
+  go. Cage and AirPlace respect their limits and skip blocked positions.
+  Criticals only acts on hits that can be critical.
+- New waypoints are stored on Save, not when the form opens. A damaged
+  `waypoints.json` is set aside instead of blocking the list. Reached death points
+  leave the world view.
+- Map tiles take much less disk space. **Older versions cannot read the new tiles**
+  and record those areas again.
+- The waypoint screens work with the keyboard, and the map screens follow Font Scale.
+- SeedCracker finds ocean monuments.
+- A waypoint key that waits for input is dropped when you change the page, Space in
+  the block picker no longer changes a row while you type, the cosmetics preview
+  runs at normal speed and respects Pause and Reduced Motion.
+- Modules that change gameplay carry the matching badge, and the user guide
+  describes them.
+
 ## 0.30.1-beta.1 — Original controls restored (2026-11-16)
 
 - Restore the pre-review button set and interactions across navigation, modules,

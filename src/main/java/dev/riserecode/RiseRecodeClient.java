@@ -22,7 +22,7 @@ public final class RiseRecodeClient implements ClientModInitializer {
     /** Tracks (or untracks) the closest visible waypoint of the current dimension. */
     private static void trackNearest(dev.riserecode.map.MapService maps, net.minecraft.world.entity.player.Player player) {
         dev.riserecode.map.WaypointStore.Waypoint nearest = null; double best = Double.MAX_VALUE;
-        for (var point : maps.waypoints().all()) {
+        for (var point : maps.waypoints().displayed()) {
             if (!point.visible() || !point.dimension().equals(maps.dimension())) { continue; }
             double distance = player.position().distanceToSqr(point.x() + 0.5, point.y() + 0.5, point.z() + 0.5);
             if (distance < best) { best = distance; nearest = point; }
@@ -92,7 +92,7 @@ public final class RiseRecodeClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
             dev.riserecode.ui.panorama.LivingPanorama.tick();
             while (mapKey.consumeClick()) { if (minecraft.gui.screen() == null && minecraft.player != null && client.getModuleManager().getByClass(dev.riserecode.module.modules.WorldMapModule.class).map(dev.riserecode.module.Module::isEnabled).orElse(true)) { minecraft.gui.setScreen(new dev.riserecode.map.WorldMapScreen(null, client.getMaps())); } }
-            while (waypointKey.consumeClick()) { if (minecraft.gui.screen() == null && minecraft.player != null) { var point = client.getMaps().addAtPlayer(); if (point != null) { minecraft.gui.setScreen(new dev.riserecode.map.WaypointEditScreen(null, client.getMaps(), point)); } } }
+            while (waypointKey.consumeClick()) { if (minecraft.gui.screen() == null && minecraft.player != null) { var point = client.getMaps().draftAtPlayer(); if (point != null) { minecraft.gui.setScreen(new dev.riserecode.map.WaypointEditScreen(null, client.getMaps(), point)); } } }
             while (managerKey.consumeClick()) { if (minecraft.gui.screen() == null && minecraft.player != null) { minecraft.gui.setScreen(new dev.riserecode.map.WaypointManagerScreen(null, client.getMaps())); } }
             while (trackKey.consumeClick()) { if (minecraft.gui.screen() == null && minecraft.player != null) { trackNearest(client.getMaps(), minecraft.player); } }
             while (clearTrackKey.consumeClick()) { var maps = client.getMaps(); for (var point : maps.waypoints().all()) { if (point.tracked()) { maps.waypoints().put(point.tracked(false)); } } maps.saveWaypoints(); }

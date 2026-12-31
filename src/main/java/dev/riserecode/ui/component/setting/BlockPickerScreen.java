@@ -166,6 +166,9 @@ public final class BlockPickerScreen extends Screen {
         scroll = (int) Math.clamp(scroll - Math.signum(vertical) * 3, 0, Math.max(0, filtered.size() - Math.max(1, rows()))); return true;
     }
     @Override public boolean charTyped(CharacterEvent event) {
+        // Space on a focused row selects it. Any other character belongs to the search, and so does the space after it.
+        var keyboard = KeyboardNavigation.auxiliary(this);
+        if (keyboard != null) { if (event.codepoint() == ' ' && !keyboard.focusedLabel().isEmpty()) { return true; } keyboard.pointerUsed(); }
         if (query.length() < 128 && !Character.isISOControl(event.codepoint())) { query += new String(Character.toChars(event.codepoint())); filter(); } return true;
     }
     @Override public boolean keyPressed(KeyEvent event) {

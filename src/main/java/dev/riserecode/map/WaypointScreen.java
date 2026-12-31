@@ -35,7 +35,7 @@ public final class WaypointScreen extends Screen implements dev.riserecode.ui.co
     }
     public WaypointScreen(Screen parent,MapService maps){
         super(Component.literal("Waypoints"));this.parent=parent;this.maps=maps;
-        toolbar=List.of(new ActionButton("Add",()->{var player=maps.minecraft().player;var point=player==null||!maps.ready()?null:new WaypointStore.Waypoint(UUID.randomUUID(),"Waypoint "+(maps.waypoints().all().size()+1),player.blockPosition().getX(),player.blockPosition().getY(),player.blockPosition().getZ(),maps.dimension(),"",0xFF64D8C4,true,false,false);if(point!=null){minecraft.gui.setScreen(new WaypointEditScreen(this,maps,point));}}),
+        toolbar=List.of(new ActionButton("Add",()->{var point=maps.draftAtPlayer();if(point!=null){minecraft.gui.setScreen(new WaypointEditScreen(this,maps,point));}}),
                 new ActionButton(()->maps.waypoints().hideReached()?"Show reached":"Hide reached",()->maps.waypoints().hideReached(!maps.waypoints().hideReached())),
                 new ActionButton(()->page<0?"History":"Recent",this::history),
                 new ActionButton("Next page",this::next),

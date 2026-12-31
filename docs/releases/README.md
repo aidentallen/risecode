@@ -2,13 +2,14 @@
 
 [Project home](../../README.md) · [Complete changelog](../../CHANGELOG.md) · [User guide](../usage.md)
 
-**47 documented versions · 0.1.0 → 0.30.0-beta.3 · Minecraft 26.2 / Java 25**
+**48 documented versions · 0.1.0 → 0.31.0-beta.1 · Minecraft 26.2 / Java 25**
 
 Browse the changes and verification notes for each version. The latest source
-version on this feature branch is **0.30.0-beta.3 — Tactile click sounds**.
+version is **0.31.0-beta.1 — Client review fixes**.
 
 | Version | Highlights |
 | :--- | :--- |
+| [0.31.0-beta.1](v0.31.0-beta.1.md) | Client review fixes: Xray, waypoints, map storage, SeedCracker |
 | [0.30.0-beta.3](v0.30.0-beta.3.md) | Eight original tactile click sounds |
 | [0.30.0-beta.2](v0.30.0-beta.2.md) | KillAura rewrite and retained Liquid Glass UI |
 | [0.30.0-beta.1](v0.30.0-beta.1.md) | Liquid Glass interface review build |

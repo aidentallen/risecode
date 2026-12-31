@@ -20,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
 /** Client-thread, visible rotations. Vanilla sends the resulting angles on its next movement tick. */
 public final class RotationManager implements AutoCloseable {
     public enum Mode { NONE, SNAPPY, SMOOTH }
+    /** What the camera does when a lease gives up control: go back to the view it had before, or stay where it is. */
+    public enum Release { RESTORE, KEEP }
     public record Rotation(float yaw, float pitch) {
         public Rotation {
             if (!Float.isFinite(yaw) || !Float.isFinite(pitch)) { throw new IllegalArgumentException("Angles must be finite"); }
@@ -36,10 +38,11 @@ public final class RotationManager implements AutoCloseable {
     public final class Lease implements AutoCloseable {
         private final Object owner;
         private final int priority;
+        private final Release release;
         private final long sequence;
         private Request request;
         private boolean closed;
-        private Lease(Object owner, int priority) { this.owner = owner; this.priority = priority; sequence = nextSequence++; }
+        private Lease(Object owner, int priority, Release release) { this.owner = owner; this.priority = priority; this.release = release; sequence = nextSequence++; }
         public void request(Rotation rotation, Mode mode, double degreesPerSecond) {
             if (closed || RotationManager.this.closed) { throw new IllegalStateException("Rotation lease is closed"); }
             Objects.requireNonNull(rotation); Objects.requireNonNull(mode);
@@ -66,6 +69,7 @@ public final class RotationManager implements AutoCloseable {
     private LocalPlayer controlled;
     private SavedRotation saved;
     private Lease active;
+    private Release lastRelease = Release.RESTORE;
     private Lease readyLease;
     private Rotation previousTickRotation;
     private int readyPlayerTick = Integer.MAX_VALUE;
@@ -81,11 +85,12 @@ public final class RotationManager implements AutoCloseable {
         // Modules submit at priority 0. Apply after their decisions, before config persistence.
         subscription = bus.subscribe(UpdateEvent.class, -50, false, this::update);
     }
-    public Lease acquire(Object owner, int priority) {
-        Objects.requireNonNull(owner);
+    public Lease acquire(Object owner, int priority) { return acquire(owner, priority, Release.RESTORE); }
+    public Lease acquire(Object owner, int priority, Release release) {
+        Objects.requireNonNull(owner); Objects.requireNonNull(release);
         if (closed) { throw new IllegalStateException("Rotation manager is closed"); }
         if (leases.containsKey(owner)) { throw new IllegalArgumentException("Owner already has a rotation lease"); }
-        Lease lease = new Lease(owner, priority); leases.put(owner, lease); return lease;
+        Lease lease = new Lease(owner, priority, release); leases.put(owner, lease); return lease;
     }
     public Optional<Object> getActiveOwner() { return active == null ? Optional.empty() : Optional.of(active.owner); }
     public int getLeaseCount() { return leases.size(); }
@@ -118,10 +123,11 @@ public final class RotationManager implements AutoCloseable {
         readyLease = active == next && player.tickCount > appliedPlayerTick ? next : null;
         readyPlayerTick = player.tickCount;
         previousTickRotation = current;
-        if (controlled == null) {
+        // A kept view is the player's own view, so a restoring lease that takes over returns to it, not to an older one.
+        if (controlled == null || active != next && lastRelease == Release.KEEP) {
             controlled = player; saved = new SavedRotation(player.getYRot(), player.getXRot(), player.yHeadRot, player.yBodyRot);
         }
-        active = next;
+        active = next; lastRelease = next.release;
         Request request = next.request;
         Rotation result = request.mode() == Mode.SNAPPY ? request.rotation() : smooth(current, request.rotation(), request.speed(), delta);
         player.setYRot(result.yaw()); player.setXRot(result.pitch());
@@ -129,7 +135,7 @@ public final class RotationManager implements AutoCloseable {
         appliedPlayerTick = player.tickCount;
     }
     private void restore() {
-        if (controlled != null && controlled == minecraft.player && saved != null) {
+        if (lastRelease == Release.RESTORE && controlled != null && controlled == minecraft.player && saved != null) {
             controlled.setYRot(saved.yaw()); controlled.setXRot(saved.pitch());
             controlled.yHeadRot = saved.head(); controlled.yBodyRot = saved.body();
         }

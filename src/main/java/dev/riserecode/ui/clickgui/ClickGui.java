@@ -213,7 +213,7 @@ public final class ClickGui extends Screen {
         if (closing || next == page) { return; }
 
         keyboardNavigation.clear();
-        Client.INSTANCE.getKeybindManager().cancelCapture();
+        Client.INSTANCE.getKeybindManager().cancelCapture(); listeningKey = null; dev.riserecode.ui.component.setting.KeyControl.cancelCapture();
         if(page==Page.COSMETICS){cosmeticsEditor.discard();}
         dev.riserecode.ui.component.FocusedInput.commit(); releaseCapture(); page = next; sidebar.setSelected(NAVIGATION_PAGES.indexOf(next));
         themeEditor.unfocus(); clientEditors.values().forEach(dev.riserecode.ui.component.ClientSettingsEditor::unfocus); resourcesEditor.unfocus();
@@ -485,7 +485,7 @@ public final class ClickGui extends Screen {
                     var b=buttonPositions.get(i);actions.get(i).setBounds(left+b.x(),top+b.y()-scroll,b.width(),b.height());
                     actions.get(i).render(graphics, font, mouseX, mouseY, seconds, alpha);
                 }
-                String hint = page == Page.PROFILES ? "Select a profile to load it." : page == Page.FRIENDS ? "Inspect a friend by name; use its explicit Remove action." : "";
+                String hint = page == Page.PROFILES ? "Select a profile to load it." : page == Page.FRIENDS ? "Select a friend to remove them." : "";
                 RenderUtil.text(graphics, font, hint, left + 7, top + buttonsHeight - scroll + 5, 0.8, Theme.opacity(Theme.SECONDARY, alpha));
             } finally { RenderUtil.scissorPop(graphics);dev.riserecode.ui.component.KeyboardNavigation.popScrollRegion(); }
         }

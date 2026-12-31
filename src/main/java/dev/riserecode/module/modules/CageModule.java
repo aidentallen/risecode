@@ -2,13 +2,14 @@ package dev.riserecode.module.modules;
 
 import dev.riserecode.event.EventBus;
 import dev.riserecode.event.UpdateEvent;
+import dev.riserecode.event.UseClickEvent;
 import dev.riserecode.module.Category;
 import dev.riserecode.module.Module;
 import dev.riserecode.setting.BooleanSetting;
 import dev.riserecode.setting.DoubleSetting;
 import dev.riserecode.util.ItemUtil;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -16,6 +17,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -28,9 +30,12 @@ public final class CageModule extends Module {
     private final BooleanSetting mobs = register(new BooleanSetting("Mobs", "Also wall in mobs such as zombies, handy for testing", true));
     private final BooleanSetting airPlace = register(new BooleanSetting("Air Place", "Place blocks that have no neighbor to click on", true));
     private final Minecraft minecraft;
-    private final List<BlockPos> pending = new ArrayList<>();
+    /** Ticks to wait for the server before the same position is tried again. */
+    private static final int RETRY_TICKS = 6;
+    /** Positions still to fill, each with the tick of its next attempt. */
+    private final Map<BlockPos, Integer> pending = new LinkedHashMap<>();
     private ItemUtil.HotbarSelection selection;
-    private boolean wasDown;
+    private boolean wasDown, clicked;
     private int ticks;
 
     public CageModule(EventBus bus, Minecraft minecraft) {
@@ -38,15 +43,15 @@ public final class CageModule extends Module {
         this.minecraft = minecraft;
     }
 
-    @Override protected void onEnable() { listen(UpdateEvent.class, this::update); }
-    @Override protected void onDisable() { finish(); wasDown = false; }
+    @Override protected void onEnable() { listen(UseClickEvent.class, event -> clicked = true); listen(UpdateEvent.class, this::update); }
+    @Override protected void onDisable() { finish(); wasDown = clicked = false; }
 
     private void update(UpdateEvent event) {
         var player = minecraft.player;
+        // A held button clicks repeatedly; only the first click of a press starts a cage.
+        boolean pressed = clicked && !wasDown;
+        clicked = false; wasDown = minecraft.options.keyUse.isDown();
         if (player == null || minecraft.level == null || minecraft.gameMode == null || minecraft.gui.screen() != null) { finish(); return; }
-        boolean down = minecraft.options.keyUse.isDown();
-        boolean pressed = down && !wasDown;
-        wasDown = down;
         if (pressed && pending.isEmpty() && minecraft.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity victim && victim != player && (victim instanceof Player || mobs.getValue())
                 && player.getMainHandItem().is(Items.OBSIDIAN)) {
             start(victim.blockPosition());
@@ -58,22 +63,26 @@ public final class CageModule extends Module {
         selection.select(obsidianSlot(player));
         int budget = (int) Math.round(perTick.getValue());
         var reach = player.blockInteractionRange();
-        for (var iterator = pending.iterator(); iterator.hasNext() && budget > 0; ) {
-            BlockPos pos = iterator.next();
+        for (var iterator = pending.entrySet().iterator(); iterator.hasNext() && budget > 0; ) {
+            var entry = iterator.next();
+            BlockPos pos = entry.getKey();
             if (!minecraft.level.getBlockState(pos).canBeReplaced()) { iterator.remove(); continue; }
+            if (ticks < entry.getValue() || !ItemUtil.canPlaceAt(player, Blocks.OBSIDIAN.defaultBlockState(), pos)) { continue; }
             if (player.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) > reach * reach) { continue; }
             BlockHitResult click = clickFor(pos);
             if (click == null) { continue; }
-            if (minecraft.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, click).consumesAction()) { player.swing(InteractionHand.MAIN_HAND); budget--; }
+            // The client sends the packet whether or not the placement works, so every attempt uses the budget.
+            budget--; entry.setValue(ticks + RETRY_TICKS);
+            if (minecraft.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, click).consumesAction()) { player.swing(InteractionHand.MAIN_HAND); }
         }
         if (pending.isEmpty()) { finish(); }
     }
 
     private void start(BlockPos feet) {
         pending.clear(); ticks = 0;
-        if (floor.getValue()) { pending.add(feet.below()); }
-        for (int up = 0; up < 2; up++) { for (Direction side : Direction.Plane.HORIZONTAL) { pending.add(feet.above(up).relative(side)); } }
-        if (ceiling.getValue()) { pending.add(feet.above(2)); }
+        if (floor.getValue()) { pending.put(feet.below(), 0); }
+        for (int up = 0; up < 2; up++) { for (Direction side : Direction.Plane.HORIZONTAL) { pending.put(feet.above(up).relative(side), 0); } }
+        if (ceiling.getValue()) { pending.put(feet.above(2), 0); }
     }
 
     /** A real neighbor to click when there is one, otherwise the empty position itself. */

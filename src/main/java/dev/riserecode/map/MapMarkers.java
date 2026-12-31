@@ -34,17 +34,19 @@ public final class MapMarkers {
         RenderUtil.drawRoundedRect(g,x-half-1,y-half-1,size+2,size+2,3,Theme.opacity(point.tracked()?0xFFFFFFFF:0xFF000000,alpha*.8));
         RenderUtil.drawRoundedRect(g,x-half,y-half,size,size,2.5,Theme.opacity(color,alpha));
         String letter=point.death()?"x":point.name().isBlank()?"?":point.name().substring(0,1).toUpperCase(java.util.Locale.ROOT);
-        double scale=size/11,width=RenderUtil.textWidth(font,letter,false)*scale;
+        double scale=size/11/Theme.number("Font Scale",1),width=RenderUtil.textWidth(font,letter,false)*scale;
         int luminance=(color>>16&255)*299+(color>>8&255)*587+(color&255)*114;
-        RenderUtil.text(g,font,letter,x-width/2,y-4*scale,scale,Theme.opacity(luminance>140000?0xFF101216:0xFFFFFFFF,alpha));
+        RenderUtil.text(g,font,letter,x-width/2,y-4*size/11,scale,Theme.opacity(luminance>140000?0xFF101216:0xFFFFFFFF,alpha));
     }
 
     /** Name tag pill; x and y are its top left corner. */
     public static void tag(GuiGraphicsExtractor g,Font font,String text,double x,double y,double alpha){
-        double scale=.7,width=RenderUtil.textWidth(font,text,false)*scale;
-        RenderUtil.drawRoundedRect(g,x,y,width+8,12,4,Theme.opacity(0xFF101216,alpha*.82));
+        double scale=.7;
+        RenderUtil.drawRoundedRect(g,x,y,tagWidth(font,text),5.7+6.3*Theme.number("Font Scale",1),4,Theme.opacity(0xFF101216,alpha*.82));
         RenderUtil.text(g,font,text,x+4,y+3,scale,Theme.opacity(0xFFFFFFFF,alpha));
     }
+
+    public static double tagWidth(Font font,String text){return RenderUtil.textWidth(font,text,false)*.7+8;}
 
     /** Arrow around x and y; angle 0 points up the screen. */
     public static void arrow(GuiGraphicsExtractor g,double x,double y,double angle,double size,int color,double alpha){

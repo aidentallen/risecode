@@ -1,5 +1,12 @@
 # risecode
 
+### 0.31.0-beta.1 Client review fixes
+
+Xray shows buried ores fully lit, waypoints are stored only on Save, map tiles are
+compressed, SeedCracker finds ocean monuments, and the aim, placement and map
+screens got many smaller fixes. Older versions cannot read the new map tiles.
+[Release notes](docs/releases/v0.31.0-beta.1.md) · [Module guide](docs/usage.md#combat-placement-and-view-modules)
+
 ### 0.30.0-beta.3 Tactile click sounds
 
 Eight original click sounds add low keyboard thocks, creamy taps, marble and ceramic

@@ -25,8 +25,8 @@ public final class PerformancePreferences {
         new EnumSetting<>("Cosmetic Particle Density","Maximum fraction of selected density",PerformancePolicy.Density.FULL),
         new BooleanSetting("Suppress Cosmetic Trails","Suppress selected trails",false),
         new BooleanSetting("Reduce Background Work","Slower map capture and bounded completions",false),
-        new BooleanSetting("Reduce Map CPU Cache","256 tiles / 32 MiB",false),
-        new BooleanSetting("Reduce Map GPU Cache","128 textures; pending draws remain pinned",false),
+        new BooleanSetting("Reduce Map CPU Cache","2,048 tiles / 64 MiB",false),
+        new BooleanSetting("Reduce Map GPU Cache","1,024 textures; pending draws remain pinned",false),
         new BooleanSetting("Reduce Resource Previews","24 cached / 8 pending",false),
         new BooleanSetting("Reduce Cosmetic Cache","8 unused assets / 32 MiB plus active working set",false));
     private PerformancePolicy custom=PerformancePolicy.OFF;
