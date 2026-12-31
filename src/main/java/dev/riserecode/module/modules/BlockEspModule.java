@@ -52,9 +52,10 @@ public final class BlockEspModule extends Module {
         var start = dev.riserecode.render.TracerOrigin.of(event);
         for (var pos : index.blocks()) {
             if (pos.distToCenterSqr(mc.player.position()) > range.getValue() * range.getValue()) { continue; }
-            if (count++ >= limit.getValue()) { break; }
             var state = mc.level.getBlockState(pos);
             if (!selectedIds.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())) { continue; }
+            // The index is shared with StorageESP, so only this module's blocks count toward its limit.
+            if (count++ >= limit.getValue()) { break; }
             var shape = state.getShape(mc.level, pos);
             if (shape.isEmpty()) { continue; }
             var bounds = shape.bounds().move(pos);

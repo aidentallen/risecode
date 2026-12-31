@@ -17,7 +17,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Client-only surface recorder. 1.5 ms/32 columns per tick; 16 pending jobs, 512 CPU tiles, 512 GPU tiles. */
+/** Client-only surface recorder. Work per tick and cache sizes come from {@link dev.riserecode.performance.PerformancePolicy}. */
 public final class MapService implements AutoCloseable {
     public record Key(String dimension,int x,int z,int level,MapLayerPolicy.Layer layer,int altitude) {
         public Key(String dimension,int x,int z){this(dimension,x,z,0);}
@@ -110,7 +110,7 @@ public final class MapService implements AutoCloseable {
             if ((!sameWorld || pendingWorldFlush != null) && !flushWaypointsSnapshot()) { drainCompletions(); return; }
             if(!sameWorld){bufferedDeaths.clear();waypoints=new WaypointStore();waypointsReady=false;savedRevision=-1;}
             generation++;capture=null;dirty.clear();visible.clear();cpuBytes=0;layers.reset();pending.clear();missing.clear();tiles.clear();scanned.clear();textures.clear();colors.clear();scanCursor=0;level=current;world=nextWorld;if(!sameWorld){wasDead=false;}
-            if(level!=null){worldDirectory=root.resolve(hash(world));dimension=level.dimension().identifier().toString();if(!sameWorld){loadWaypoints();}}
+            if(level!=null){worldDirectory=root.resolve(hash(world));if(!sameWorld||compactor==null){compactor=new TileCompactor(worldDirectory);}dimension=level.dimension().identifier().toString();if(!sameWorld){loadWaypoints();}}
         }
         var policy=dev.riserecode.performance.PerformancePolicy.current();
         long completionDeadline=System.nanoTime()+(policy.backgroundWork()?250_000:Long.MAX_VALUE/2);int completions=0;
@@ -125,6 +125,7 @@ public final class MapService implements AutoCloseable {
         if(ready()){while(!bufferedDeaths.isEmpty()){var death=bufferedDeaths.removeFirst();waypoints.death(death.x(),death.y(),death.z(),death.dimension(),death.time());}}
         if(!dead&&ready()){waypoints.reached(mc.player.getX(),mc.player.getY(),mc.player.getZ(),dimension);}
         if(tick%20==0){saveWaypoints();}
+        if(tick%20==10&&!compactor.done()&&worker.getQueue().isEmpty()){var target=compactor;submit(()->{try{target.step(25_000_000);}catch(Exception e){Client.INSTANCE.getLogger().warn("Cannot compact old map tiles",e);}});}
         if(recording&&pending.size()<16&&worker.getQueue().remainingCapacity()>2){record();}
     }
     private boolean submit(Runnable job){try{worker.execute(job);return true;}catch(RejectedExecutionException e){return false;}}
@@ -132,9 +133,12 @@ public final class MapService implements AutoCloseable {
         // Back-pressure belongs on the IO worker; never drop write acknowledgements or strand pending keys.
         try{completed.put(new Completion(stamp,action));}catch(InterruptedException stopped){Thread.currentThread().interrupt();}
     }
+    /** Worker only: the same failure is logged once, not on every retry. */
+    private String reportedLoadFailure;
+    private TileCompactor compactor;
     private void loadWaypoints(){
         if(worldDirectory==null){return;}long stamp=generation;Path path=worldDirectory.resolve("waypoints.json");
-        submit(()->{JsonObject json;try{json=WaypointFiles.read(path);}catch(Exception e){Client.INSTANCE.getLogger().error("Cannot read waypoints; preserving file",e);return;}JsonObject loaded=json;complete(stamp,()->{if(!waypointsReady){try{waypoints.load(loaded);waypointsReady=true;savedRevision=waypoints.revision();}catch(RuntimeException e){Client.INSTANCE.getLogger().error("Invalid waypoint store; preserving file",e);}}});});
+        submit(()->{JsonObject json;try{json=WaypointFiles.readOrSetAside(path);}catch(Exception e){if(!e.toString().equals(reportedLoadFailure)){reportedLoadFailure=e.toString();Client.INSTANCE.getLogger().error("Cannot read waypoints; will keep trying",e);}return;}JsonObject loaded=json;complete(stamp,()->{if(!waypointsReady){try{waypoints.load(loaded);waypointsReady=true;savedRevision=waypoints.revision();}catch(RuntimeException e){Client.INSTANCE.getLogger().error("Invalid waypoint store; preserving file",e);}}});});
     }
     public void saveWaypoints(){
         if(!waypointsReady||worldDirectory==null||savedRevision==waypoints.revision()||!savingWaypoints.compareAndSet(false,true)){return;}
@@ -155,7 +159,7 @@ public final class MapService implements AutoCloseable {
                 var deaths = List.copyOf(bufferedDeaths);
                 pendingWorldFlush = new RetainedWrite(() -> {
                     var store = new WaypointStore();
-                    store.load(WaypointFiles.read(path));
+                    store.load(WaypointFiles.readOrSetAside(path));
                     for (var death : deaths) { store.death(death.x(), death.y(), death.z(), death.dimension(), death.time()); }
                     WaypointFiles.write(path, store.snapshot(), store.pendingArchives());
                 });
@@ -183,7 +187,9 @@ public final class MapService implements AutoCloseable {
         JsonObject cleared=waypoints.snapshot();Path index=worldDirectory.resolve("waypoints.json");
         submit(()->{try{WaypointFiles.write(index,cleared,Map.of());for(int i=0;i<count;i++){Files.deleteIfExists(archive.resolve(i+".json"));}}catch(java.io.IOException error){Client.INSTANCE.getLogger().warn("Cannot finish clearing death archive; preserving remaining files",error);}});saveWaypoints();
     }
-    public WaypointStore.Waypoint addAtPlayer(){if(!ready()||mc.player==null){return null;}var p=mc.player.blockPosition();var result=waypoints.add("Waypoint "+(waypoints.all().size()+1),p.getX(),p.getY(),p.getZ(),dimension);saveWaypoints();return result;}
+    /** An unsaved waypoint for the editor, which stores it on Save. Null while waypoints cannot be stored yet. */
+    public WaypointStore.Waypoint draft(int x,int y,int z,String dimension){return ready()?new WaypointStore.Waypoint(UUID.randomUUID(),"Waypoint "+(waypoints.all().size()+1),x,y,z,dimension,"",0xFF64D8C4,true,false,false):null;}
+    public WaypointStore.Waypoint draftAtPlayer(){if(mc.player==null){return null;}var p=mc.player.blockPosition();return draft(p.getX(),p.getY(),p.getZ(),dimension);}
     private Path file(Key key){return fileAt(worldDirectory,key);}
     private static Path fileAt(Path directory,Key key){int pageX=MapPageLayout.globalPageFromBlock(key.x()*16),pageZ=MapPageLayout.globalPageFromBlock(key.z()*16);return directory.resolve("terrain").resolve(hash(key.dimension())).resolve(key.layer()==MapLayerPolicy.Layer.SURFACE?".":"cave_"+key.altitude()).resolve((key.level()==0?"lod":"hd")+key.level()).resolve(MapPageLayout.regionFromGlobalPage(pageX)+"_"+MapPageLayout.regionFromGlobalPage(pageZ)).resolve(key.x()+"_"+key.z()+".rsm");}
     public SurfaceTile tile(Key key){
@@ -241,12 +247,15 @@ public final class MapService implements AutoCloseable {
         int count=0;while(capture.index<256&&count++<policy.mapColumns()&&System.nanoTime()<end){capture.column();}
         if(capture.index==256){
             Capture done=capture;capture=null;SurfaceTile capturedData=done.finish();long stamp=generation;Path path=file(done.key);Path worldPath=worldDirectory;pending.add(done.key);
-            var merged=new LinkedHashMap<Key,SurfaceTile>();if(submit(()->{SurfaceTile snapshot=capturedData.shaded();try{snapshot.write(path);
+            var merged=new LinkedHashMap<Key,SurfaceTile>();if(submit(()->{SurfaceTile snapshot=capturedData.shaded();try{
+                // The overviews go first, so a chunk tile that is already on disk means its overviews are too.
+                if(!snapshot.matches(path)){
                 SurfaceTile child=snapshot;
                 for(int lod=2;lod<=8;lod+=2){int px=Math.floorDiv(child.x(),4),pz=Math.floorDiv(child.z(),4);Key parentKey=new Key(done.key.dimension(),px,pz,lod,done.key.layer(),done.key.altitude());Path parentPath=fileAt(worldPath,parentKey);
                     SurfaceTile prior=Files.isRegularFile(parentPath)?SurfaceTile.read(parentPath):null;
                     child=SurfaceOverview.merge(prior,child,px,pz,lod>2);child.write(parentPath);merged.put(parentKey,child);
                 }
+                snapshot.write(path);}
             }catch(Exception e){Client.INSTANCE.getLogger().warn("Cannot persist surface tile",e);}complete(stamp,()->{pending.remove(done.key);publish(done.key,snapshot);merged.forEach((parent,tile)->{missing.remove(parent);if(tiles.containsKey(parent)){publish(parent,tile);}});});})){scanned.put(done.key,tick);while(scanned.size()>8192){scanned.remove(scanned.keySet().iterator().next());}captured++;}else{pending.remove(done.key);}
         }
     }

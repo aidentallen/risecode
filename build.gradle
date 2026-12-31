@@ -267,6 +267,8 @@ loom.runs.clientGameTest {
     if (providers.gradleProperty('keybindOnly').isPresent()) { vmArg '-Driserecode.keybindOnly=true' }
     if (providers.gradleProperty('mapOnly').isPresent()) { vmArg '-Driserecode.mapOnly=true' }
     if (providers.gradleProperty('maceOnly').isPresent()) { vmArg '-Driserecode.maceOnly=true' }
+    if (providers.gradleProperty('newModulesOnly').isPresent()) { vmArg '-Driserecode.newModulesOnly=true' }
+    if (providers.gradleProperty('newModulesPart').isPresent()) { vmArg '-Driserecode.newModulesPart=' + providers.gradleProperty('newModulesPart').get() }
 }
 
 // The test instance is disposable. Copy only optional, user-installed font assets after cleanup;
@@ -347,6 +349,12 @@ tasks.register('reviewPersistenceCheck', JavaExec) {
     mainClass = 'dev.riserecode.ReviewPersistenceChecks'
 }
 tasks.named('check') { dependsOn 'reviewPersistenceCheck' }
+tasks.register('mapStorageCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.riserecode.map.MapStorageChecks'
+}
+tasks.named('check') { dependsOn 'mapStorageCheck' }
 tasks.register('resourceMemoryCheck', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath

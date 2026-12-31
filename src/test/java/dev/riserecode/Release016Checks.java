@@ -23,7 +23,7 @@ public final class Release016Checks {
         var tile=new SurfaceTile(-3,-5,List.of("{\"Name\":\"minecraft:stone\"}"),blocks,heights,tints,water,colors,detail,edges);
         check(tile.slope(0)==3&&tile.slope(17)==0,"Neighbor shading crosses chunk boundary");check(tile.shaded().colors()[20]==0,"Unknown cave columns remain transparent");
         Path folder=Files.createTempDirectory("risecode-016-");Path path=folder.resolve("tile.rsm");tile.write(path);var loaded=SurfaceTile.read(path);check(loaded.detailed()&&loaded.detail(0)==0x123456&&loaded.slope(0)==3,"Texture detail and edge heights persist");
-        byte[] old=Files.readAllBytes(path);old[3]=0x31;Files.write(folder.resolve("old.rsm"),old);var migrated=SurfaceTile.read(folder.resolve("old.rsm"));check(!migrated.detailed()&&migrated.x()==-3&&migrated.height(0)==64,"Version one surface exploration remains readable");
+        byte[] packed=Files.readAllBytes(path),old;try(var in=new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(packed,4,packed.length-4))){old=in.readAllBytes();}old[3]=0x31;Files.write(folder.resolve("old.rsm"),old);var migrated=SurfaceTile.read(folder.resolve("old.rsm"));check(!migrated.detailed()&&migrated.x()==-3&&migrated.height(0)==64,"Version one surface exploration remains readable");
         check(tile.bytes()>4096*4&&tile.bytes()<MapService.CPU_LIMIT,"CPU accounting includes detailed pixels");check(MapTextures.GPU_LIMIT==128L*1024*1024,"GPU byte limit");
         var store=new WaypointStore();long time=1_000_000;
         for(int i=0;i<1000;i++){store.death(-i,64,i,"minecraft:overworld",time+i);}

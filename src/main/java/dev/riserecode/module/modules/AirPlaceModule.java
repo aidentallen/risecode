@@ -3,12 +3,14 @@ package dev.riserecode.module.modules;
 import dev.riserecode.event.EventBus;
 import dev.riserecode.event.Render3DEvent;
 import dev.riserecode.event.UpdateEvent;
+import dev.riserecode.event.UseClickEvent;
 import dev.riserecode.module.Category;
 import dev.riserecode.module.Module;
 import dev.riserecode.render.EspGeometry;
 import dev.riserecode.setting.BooleanSetting;
 import dev.riserecode.setting.ColorSetting;
 import dev.riserecode.setting.DoubleSetting;
+import dev.riserecode.util.ItemUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,6 +30,7 @@ public final class AirPlaceModule extends Module {
     private final DoubleSetting outlineWidth = register(DoubleSetting.extended("Outline Width", "Frame pixels", 2, 0.5, 5));
     private final Minecraft minecraft;
     private int cooldown;
+    private boolean clicked;
 
     public AirPlaceModule(EventBus bus, Minecraft minecraft) {
         super("AirPlace", "Place blocks in mid air where you look.", Category.PLAYER, bus);
@@ -37,17 +40,21 @@ public final class AirPlaceModule extends Module {
     }
 
     @Override protected void onEnable() {
-        cooldown = 0;
+        cooldown = 0; clicked = false;
+        listen(UseClickEvent.class, event -> clicked = true);
         listen(UpdateEvent.class, event -> {
             var player = minecraft.player;
             if (cooldown > 0) { cooldown--; }
-            if (player == null || minecraft.gameMode == null || !minecraft.options.keyUse.isDown() || cooldown > 0) { return; }
+            boolean use = clicked || minecraft.options.keyUse.isDown(); clicked = false;
+            if (player == null || minecraft.gameMode == null || !use || cooldown > 0) { return; }
             BlockPos pos = target();
             InteractionHand hand = hand();
             if (pos == null || hand == null) { return; }
             // Clicking an empty block makes the game replace that block itself, so no support block is needed.
             var click = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
-            if (minecraft.gameMode.useItemOn(player, hand, click).consumesAction()) { player.swing(hand); cooldown = (int) Math.round(delay.getValue()); }
+            // The client sends the packet whether or not the placement works, so the delay follows every attempt.
+            cooldown = (int) Math.round(delay.getValue());
+            if (minecraft.gameMode.useItemOn(player, hand, click).consumesAction()) { player.swing(hand); }
         });
         listen(Render3DEvent.class, event -> {
             if (!outline.getValue()) { return; }
@@ -70,6 +77,7 @@ public final class AirPlaceModule extends Module {
         var hit = minecraft.hitResult;
         if (hit != null && hit.getType() != HitResult.Type.MISS) { return null; }
         BlockPos pos = BlockPos.containing(player.getEyePosition().add(player.getLookAngle().scale(distance.getValue())));
-        return minecraft.level.getBlockState(pos).canBeReplaced() ? pos : null;
+        return minecraft.level.getBlockState(pos).canBeReplaced() && player.getItemInHand(hand()).getItem() instanceof BlockItem item
+                && ItemUtil.canPlaceAt(player, item.getBlock().defaultBlockState(), pos) ? pos : null;
     }
 }

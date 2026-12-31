@@ -11,10 +11,10 @@ import dev.riserecode.seedcracker.render.Cuboid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -56,7 +56,9 @@ public final class MonumentFinder extends Finder {
 
     @Override
     public List<BlockPos> findInChunk() {
-        if (com.seedfinding.mcbiome.biome.Biomes.THE_VOID.getCategory() != com.seedfinding.mcbiome.biome.Biome.Category.OCEAN) return new ArrayList<>();
+        // A monument only generates where the biomes around it are ocean or river, so other chunks need no scan.
+        var biome = this.world.getNoiseBiome((this.chunkPos.x() << 2) + 2, 63 >> 2, (this.chunkPos.z() << 2) + 2);
+        if (!biome.is(BiomeTags.REQUIRED_OCEAN_MONUMENT_SURROUNDING)) return new ArrayList<>();
         Map<PieceFinder, List<BlockPos>> result = this.findInChunkPieces();
         List<BlockPos> combinedResult = new ArrayList<>();
 

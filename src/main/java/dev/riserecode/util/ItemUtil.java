@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
@@ -16,6 +17,8 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Hotbar-only selection; no inventory transactions, synthetic clicks, or hidden slot packets. */
 public final class ItemUtil {
@@ -82,6 +85,11 @@ public final class ItemUtil {
             }
         }
         return best < 0 ? OptionalInt.empty() : OptionalInt.of(best);
+    }
+
+    /** False when an entity stands in the way; the server refuses such a placement, so it is not worth a packet. */
+    public static boolean canPlaceAt(Player player, BlockState state, BlockPos pos) {
+        return player.level().isUnobstructed(state, pos, CollisionContext.placementContext(player));
     }
 
     /** A reversible selection session that yields to manual hotbar changes. */

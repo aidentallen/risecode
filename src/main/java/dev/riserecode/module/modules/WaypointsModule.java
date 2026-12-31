@@ -74,7 +74,7 @@ public final class WaypointsModule extends Module {
             projection.set(camera.projectionMatrix);viewRotation.set(camera.viewRotationMatrix);cameraPosition=camera.pos;projectionReady=true;
         }
         Vec3 eye=e.getContext().camera().position();
-        for(var p:maps.waypoints().all()){
+        for(var p:maps.waypoints().displayed()){
             if(!p.visible()||!p.dimension().equals(maps.dimension())){continue;}
             Vec3 position=new Vec3(p.x()+0.5,p.y()+1,p.z()+0.5);double meters=mc.player.position().distanceTo(position);
             if(meters>range.getValue()){continue;}
@@ -94,7 +94,7 @@ public final class WaypointsModule extends Module {
         var g=event.getGraphics();int width=g.guiWidth(),height=g.guiHeight();
         double centerX=width/2.0,centerY=height/2.0,dt=Math.min(0.1,event.getDeltaSeconds());
         var seen=new java.util.HashSet<UUID>();
-        for(var p:maps.waypoints().all()){
+        for(var p:maps.waypoints().displayed()){
             if(!p.visible()||!p.dimension().equals(maps.dimension())){continue;}
             Vec3 position=new Vec3(p.x()+0.5,p.y()+1,p.z()+0.5);double meters=mc.player.position().distanceTo(position);
             if(meters>range.getValue()){continue;}

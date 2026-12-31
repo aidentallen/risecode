@@ -16,7 +16,7 @@ import net.minecraft.client.Minecraft;
 public final class AimLockModule extends Module {
     public enum Targets { PLAYERS, MOBS, BOTH }
     private final DoubleSetting range = register(DoubleSetting.extended("Range", "Target selection radius", 6, 1, 64));
-    private final DoubleSetting fov = register(DoubleSetting.extended("FOV", "Only targets within this angle of the crosshair", 90, 5, 360));
+    private final DoubleSetting fov = register(DoubleSetting.extended("FOV", "Width of the view cone in degrees, centered on the crosshair; 360 is all around", 90, 5, 360));
     private final EnumSetting<RotationManager.Mode> rotate = register(new EnumSetting<>("Rotate", "Camera rotation style", RotationManager.Mode.SMOOTH));
     private final DoubleSetting speed = register(DoubleSetting.extended("Speed", "Maximum angular speed in degrees per second", 240, 30, 1080));
     private final EnumSetting<TargetUtil.SortMode> sort = register(new EnumSetting<>("TargetMode", "How eligible targets are ordered", TargetUtil.SortMode.ANGLE));
@@ -43,7 +43,7 @@ public final class AimLockModule extends Module {
         var target = TargetUtil.findTargets(player, friends, options).stream()
                 .filter(entity -> TargetUtil.crosshairAngle(player, entity) <= fov.getValue() / 2).findFirst().orElse(null);
         if (target == null || rotate.getValue() == RotationManager.Mode.NONE) { release(); return; }
-        if (lease == null) { lease = rotations.acquire(this, 40); }
+        if (lease == null) { lease = rotations.acquire(this, 40, RotationManager.Release.KEEP); }
         lease.request(RotationManager.towardEntity(player, target), rotate.getValue(), speed.getValue());
     }
     private void release() { if (lease != null) { lease.close(); lease = null; } }

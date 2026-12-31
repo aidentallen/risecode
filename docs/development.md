@@ -145,6 +145,19 @@ The warnings remain visible. This evidence does not establish every shader,
 line width, shadow pass, armor/held-item surface, scaling or BBE ownership case.
 Record the exact unchanged JAR and log/image hashes for a final release matrix.
 
+`-PnewModulesOnly` runs a real world with Xray, AimLock, AutoBow, Reach,
+Criticals, Cage, AirPlace, FastPlace and LowFire, creates, hides and deletes
+waypoints with keyboard input, and takes screenshots of the map screens at Font
+Scale 1 and 2. It also covers the SeedCracker ocean monument finder and the block
+picker. Add `-PrendererStack` to run it with Sodium and Iris. The world is a
+local one, so it says nothing about anti-cheat behavior on remote servers.
+`mapStorageCheck` covers damaged waypoint files and the map tile formats.
+
+Map tiles are written as version 3: the version 2 document behind a deflate
+header. Versions 1 to 3 are read. Existing tiles are converted in the background,
+in short steps, and `terrain/deflated` marks a finished folder.
+Older builds cannot read version 3 tiles and record those areas again.
+
 ### Persistence and shutdown regression coverage
 
 Seed archive coalescing compares the complete immutable saved payload (observations,

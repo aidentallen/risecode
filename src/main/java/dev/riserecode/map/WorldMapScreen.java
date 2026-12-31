@@ -27,7 +27,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class WorldMapScreen extends Screen {
     private static final double MIN_ZOOM=.03125,MAX_ZOOM=24;
-    private static final int TOP_BAND=304,BANDS=(TOP_BAND+64)/MapLayerPolicy.BAND+1,MENU_ROW=18,MENU_WIDTH=164,SIDE_WIDTH=206,SIDE_ROW=26,MAX_ENTITIES=48;
+    private static final int TOP_BAND=304,BANDS=(TOP_BAND+64)/MapLayerPolicy.BAND+1,MAX_ENTITIES=48;
     private record Item(String label,Runnable action){}
     private record Hit(double x,double y,double width,double height,Runnable left,Runnable right){
         boolean contains(double px,double py){return px>=x&&px<x+width&&py>=y&&py<y+height;}
@@ -70,10 +70,20 @@ public final class WorldMapScreen extends Screen {
     }
     @Override protected void init(){
         gotoBox=addRenderableWidget(new EditBox(font,width/2-70,40,140,16,Component.literal("Go to")));
-        gotoBox.setHint(Component.literal("Go to x z"));gotoBox.setVisible(false);gotoBox.setMaxLength(40);gotoBox.setBordered(false);
-        searchBox=addRenderableWidget(new EditBox(font,0,0,SIDE_WIDTH-24,14,Component.literal("Search")));
+        gotoBox.setHint(Component.literal("Go to x z"));gotoBox.setResponder(text->gotoBox.setTextColor(0xFFE0E0E0));gotoBox.setVisible(false);gotoBox.setMaxLength(40);gotoBox.setBordered(false);
+        searchBox=addRenderableWidget(new EditBox(font,0,0,(int)sideWidth()-24,14,Component.literal("Search")));
         searchBox.setHint(Component.literal("Search waypoints"));searchBox.setVisible(false);searchBox.setMaxLength(40);searchBox.setBordered(false);
     }
+
+    /** How much larger than normal the controls are drawn: Font Scale, limited to what fits in this window. */
+    private double ui=1;
+    private double textFactor(){return ui/Math.max(ui,Theme.number("Font Scale",1));}
+    private void text(GuiGraphicsExtractor g,String value,double tx,double ty,double scale,int color){RenderUtil.text(g,font,value,tx,ty,scale*textFactor(),color);}
+    private double textWidth(String value){return RenderUtil.textWidth(font,value,false)*textFactor();}
+    private double menuRow(){return 18*ui;}
+    private double menuWidth(){return 164*ui;}
+    private double sideWidth(){return 206*ui;}
+    private double sideRow(){return 26*ui;}
 
     /** Focus is matched by identity, so the same control needs the same id object in every frame. */
     private void focusable(GuiGraphicsExtractor g,Object id,double bx,double by,double bw,double bh,double alpha,String label,Runnable action){
@@ -92,6 +102,7 @@ public final class WorldMapScreen extends Screen {
     private void bounds(){
         if(panel){w=Math.clamp(nw*width,Math.min(280,width-8),width-8);h=Math.clamp(nh*height,Math.min(170,height-8),height-8);x=Math.clamp(nx*width,4,width-w-4);y=Math.clamp(ny*height,4,height-h-4);}
         else{x=y=0;w=width;h=height;}
+        ui=Math.max(1,Math.min(Theme.number("Font Scale",1),Math.min(w/430,h/210)));
     }
     private void save(){
         var json=maps.preferences();
@@ -103,9 +114,8 @@ public final class WorldMapScreen extends Screen {
     private void stopFollowing(){following=false;}
     private void goTo(double wx,double wz){anchored=false;following=false;targetX=wx;targetZ=wz;}
     private void add(double wx,double wz){
-        if(!maps.ready()){return;}
-        // The editor stores the draft on Save, so Cancel leaves the list unchanged.
-        var p=new WaypointStore.Waypoint(java.util.UUID.randomUUID(),"Waypoint "+(maps.waypoints().all().size()+1),(int)Math.floor(wx),surfaceY(wx,wz),(int)Math.floor(wz),dimension,"",0xFF64D8C4,true,false,false);
+        var p=maps.draft((int)Math.floor(wx),surfaceY(wx,wz),(int)Math.floor(wz),dimension);
+        if(p==null){return;}
         minecraft.gui.setScreen(new WaypointEditScreen(this,maps,p));
     }
     private int surfaceY(double wx,double wz){
@@ -120,7 +130,7 @@ public final class WorldMapScreen extends Screen {
     private double localX(double mx){return x+w/2+(mx-x-w/2)/displayScale;}
     private double localY(double my){return y+h/2+(my-y-h/2)/displayScale;}
     private boolean inside(double mx,double my){return mx>=x&&mx<x+w&&my>=y&&my<y+h;}
-    private double stripX(){return x+w-22-(sideOpen?SIDE_WIDTH+6:0);}
+    private double stripX(){return x+w-22-(sideOpen?sideWidth()+6:0);}
     private double stripTop(){return y+60;}
     private double stripBottom(){return y+h-30;}
     private double stripCell(){return (stripBottom()-stripTop())/BANDS;}
@@ -144,7 +154,7 @@ public final class WorldMapScreen extends Screen {
     }
 
     // ---- context menus ----
-    private void open(double mx,double my,List<Item> items){menu=items;menuX=Math.max(x+4,Math.min(mx,x+w-MENU_WIDTH-4));menuY=Math.max(y+4,Math.min(my,y+h-items.size()*MENU_ROW-10));if(navigation.keyboardIntent()&&!items.isEmpty()){navigation.focus(("menu:"+items.getFirst().label()).intern());}}
+    private void open(double mx,double my,List<Item> items){menu=items;menuX=Math.max(x+4,Math.min(mx,x+w-menuWidth()-4));menuY=Math.max(y+4,Math.min(my,y+h-items.size()*menuRow()-10));if(navigation.keyboardIntent()&&!items.isEmpty()){navigation.focus(("menu:"+items.getFirst().label()).intern());}}
     private void teleport(int bx,int by,int bz){
         var player=maps.minecraft().player;
         if(player==null){return;}
@@ -176,22 +186,22 @@ public final class WorldMapScreen extends Screen {
     }
     private void drawMenu(GuiGraphicsExtractor g,int mx,int my){
         if(menu.isEmpty()){return;}
-        double height=menu.size()*MENU_ROW+6;
-        RenderUtil.drawDropShadow(g,menuX,menuY,MENU_WIDTH,height,6,0xA0000000);
-        RenderUtil.drawRoundedRect(g,menuX,menuY,MENU_WIDTH,height,6,Theme.SURFACE);
+        double height=menu.size()*menuRow()+6;
+        RenderUtil.drawDropShadow(g,menuX,menuY,menuWidth(),height,6,0xA0000000);
+        RenderUtil.drawRoundedRect(g,menuX,menuY,menuWidth(),height,6,Theme.SURFACE);
         for(int i=0;i<menu.size();i++){
-            double row=menuY+3+i*MENU_ROW;
-            if(mx>=menuX+3&&mx<menuX+MENU_WIDTH-3&&my>=row&&my<row+MENU_ROW){RenderUtil.drawRoundedRect(g,menuX+3,row,MENU_WIDTH-6,MENU_ROW,4,Theme.opacity(Theme.accent(),.45));}
-            RenderUtil.text(g,font,menu.get(i).label(),menuX+10,row+5,.8,Theme.TEXT);
-            var item=menu.get(i);focusable(g,"menu:"+item.label(),menuX+3,row,MENU_WIDTH-6,MENU_ROW,1,item.label(),()->{menu=List.of();item.action().run();});
+            double row=menuY+3+i*menuRow();
+            if(mx>=menuX+3&&mx<menuX+menuWidth()-3&&my>=row&&my<row+menuRow()){RenderUtil.drawRoundedRect(g,menuX+3,row,menuWidth()-6,menuRow(),4,Theme.opacity(Theme.accent(),.45));}
+            text(g,menu.get(i).label(),menuX+10,row+5*ui,.8,Theme.TEXT);
+            var item=menu.get(i);focusable(g,"menu:"+item.label(),menuX+3,row,menuWidth()-6,menuRow(),1,item.label(),()->{menu=List.of();item.action().run();});
         }
     }
     private boolean clickMenu(double mx,double my){
         if(menu.isEmpty()){return false;}
         var items=menu;menu=List.of();
         for(int i=0;i<items.size();i++){
-            double row=menuY+3+i*MENU_ROW;
-            if(mx>=menuX+3&&mx<menuX+MENU_WIDTH-3&&my>=row&&my<row+MENU_ROW){items.get(i).action().run();break;}
+            double row=menuY+3+i*menuRow();
+            if(mx>=menuX+3&&mx<menuX+menuWidth()-3&&my>=row&&my<row+menuRow()){items.get(i).action().run();break;}
         }
         return true;
     }
@@ -258,7 +268,7 @@ public final class WorldMapScreen extends Screen {
                 double px=sx(other.getX()),pz=sz(other.getZ());
                 if(!onScreen(px,pz,20)){continue;}
                 MapMarkers.head(g,other,px,pz,10,true,alpha);
-                if(module==null||module.playerNames.getValue()){String name=other.getGameProfile().name();MapMarkers.tag(g,font,name,px-RenderUtil.textWidth(font,name,false)*.35-4,pz+7,alpha);}
+                if(module==null||module.playerNames.getValue()){String name=other.getGameProfile().name();MapMarkers.tag(g,font,name,px-textWidth(name)*.35-4,pz+7,alpha);}
             }
             if(self!=null&&onScreen(sx(self.getX()),sz(self.getZ()),20)){
                 if(module!=null&&module.marker.getValue()==MapMarkers.PlayerMarker.HEAD){MapMarkers.head(g,self,sx(self.getX()),sz(self.getZ()),12,true,alpha);}
@@ -272,8 +282,8 @@ public final class WorldMapScreen extends Screen {
     private void button(GuiGraphicsExtractor g,double bx,double by,double bw,double bh,String label,String hint,boolean active,int mx,int my,double alpha,Runnable action){
         boolean hover=mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh;
         RenderUtil.drawRoundedRect(g,bx,by,bw,bh,5,active?Theme.opacity(Theme.accent(),alpha*(hover?.75:.55)):Theme.opacity(hover?Theme.HOVER:Theme.SURFACE,alpha*.86));
-        RenderUtil.text(g,font,label,bx+8,by+(bh-7)/2,.8,Theme.opacity(Theme.TEXT,alpha));
-        if(hint!=null){RenderUtil.text(g,font,hint,bx+bw-7-RenderUtil.textWidth(font,hint,false)*.7,by+(bh-6)/2,.7,Theme.opacity(active?Theme.TEXT:Theme.SECONDARY,alpha*(active?.75:1)));}
+        text(g,label,bx+8,by+(bh-7*ui)/2,.8,Theme.opacity(Theme.TEXT,alpha));
+        if(hint!=null){text(g,hint,bx+bw-7-textWidth(hint)*.7,by+(bh-6*ui)/2,.7,Theme.opacity(active?Theme.TEXT:Theme.SECONDARY,alpha*(active?.75:1)));}
         hits.add(new Hit(bx,by,bw,bh,action,null));
         if(menu.isEmpty()){focusable(g,"button:"+label,bx,by,bw,bh,alpha,label+(active?", on":""),action);}
     }
@@ -287,7 +297,7 @@ public final class WorldMapScreen extends Screen {
             new Tool("Chunk grid","G",grid(),this::toggleGrid),
             new Tool("Settings",null,false,this::openSettings),
             new Tool("Close","Esc",false,this::onClose));
-        double bw=112,bh=19,left=x+7,top=y+h-30-tools.size()*(bh+3);
+        double bw=112*ui,bh=19*ui,left=x+7,top=y+h-15-15*ui-tools.size()*(bh+3);
         for(int i=0;i<tools.size();i++){var tool=tools.get(i);button(g,left,top+i*(bh+3),bw,bh,tool.label(),tool.hint(),tool.active(),mx,my,alpha,tool.action());}
     }
     private void cursorInfo(GuiGraphicsExtractor g,int mx,int my,double alpha){
@@ -295,18 +305,18 @@ public final class WorldMapScreen extends Screen {
         double wx=worldX(mx),wz=worldZ(my);int bx=(int)Math.floor(wx),bz=(int)Math.floor(wz);Integer known=height(wx,wz);
         String coords=bx+", "+(known==null?"~":known)+", "+bz;
         String biome=(module==null||module.biome.getValue())&&dimension.equals(maps.dimension())?MapMarkers.biomeAt(maps.minecraft(),bx,known==null?64:known,bz):null;
-        double top=y+(panel?23:7),width=Math.max(RenderUtil.textWidth(font,coords,false),biome==null?0:RenderUtil.textWidth(font,biome,false)*.75)+16,left=x+w/2-width/2;
-        pill(g,left,top,width,biome==null?16:27,alpha);
-        RenderUtil.text(g,font,coords,x+w/2-RenderUtil.textWidth(font,coords,false)/2.0,top+4,1,Theme.opacity(Theme.TEXT,alpha));
-        if(biome!=null){RenderUtil.text(g,font,biome,x+w/2-RenderUtil.textWidth(font,biome,false)*.375,top+16,.75,Theme.opacity(Theme.SECONDARY,alpha));}
+        double top=y+(panel?23:7),width=Math.max(textWidth(coords),biome==null?0:textWidth(biome)*.75)+16,left=x+w/2-width/2;
+        pill(g,left,top,width,(biome==null?16:27)*ui,alpha);
+        text(g,coords,x+w/2-textWidth(coords)/2.0,top+4*ui,1,Theme.opacity(Theme.TEXT,alpha));
+        if(biome!=null){text(g,biome,x+w/2-textWidth(biome)*.375,top+16*ui,.75,Theme.opacity(Theme.SECONDARY,alpha));}
     }
     private void topRight(GuiGraphicsExtractor g,int mx,int my,double alpha){
-        double top=y+(panel?23:7),right=x+w-(sideOpen?SIDE_WIDTH+11:34);
-        String name=WaypointManagerScreen.dimensionName(dimension);double dw=RenderUtil.textWidth(font,name,false)*.8+24;
-        button(g,right-dw,top,dw,19,name,null,false,mx,my,alpha,()->{
+        double top=y+(panel?23:7),right=x+w-(sideOpen?sideWidth()+11:34);
+        String name=WaypointManagerScreen.dimensionName(dimension);double dw=textWidth(name)*.8+24;
+        button(g,right-dw,top,dw,19*ui,name,null,false,mx,my,alpha,()->{
             var items=new ArrayList<Item>();
             for(String id:maps.dimensions()){items.add(new Item(WaypointManagerScreen.dimensionName(id),()->{dimension=id;following=false;}));}
-            open(right-MENU_WIDTH,top+21,items);
+            open(right-menuWidth(),top+19*ui+2,items);
         });
     }
     private void strip(GuiGraphicsExtractor g,int mx,int my,double alpha){
@@ -315,7 +325,7 @@ public final class WorldMapScreen extends Screen {
         for(int i=0;i<2;i++){
             boolean active=(i==0?MapLayerPolicy.Mode.AUTO:MapLayerPolicy.Mode.SURFACE)==viewMode;
             RenderUtil.drawRoundedRect(g,sx,top-35+i*17,12,14,3,active?Theme.opacity(Theme.accent(),alpha*.85):0x30FFFFFF);
-            RenderUtil.text(g,font,i==0?"A":"S",sx+3.5,top-31+i*17,.7,Theme.opacity(Theme.TEXT,alpha));
+            RenderUtil.text(g,font,i==0?"A":"S",sx+3.5,top-31+i*17,.7/Math.max(1,Theme.number("Font Scale",1)),Theme.opacity(Theme.TEXT,alpha));
         }
         if(menu.isEmpty()){focusable(g,"layer",sx-3,top-38,18,stripBottom()-top+41,alpha,"Layer: "+layerName(),()->setLayer(MapLayerPolicy.Mode.values()[(viewMode.ordinal()+1)%MapLayerPolicy.Mode.values().length]));}
         int selected=viewMode==MapLayerPolicy.Mode.CAVE?bandIndex(selectedBand()):-1;
@@ -326,23 +336,22 @@ public final class WorldMapScreen extends Screen {
         }
         if(overStrip(mx,my)){
             String label=my<top-17?"Auto: follow your layer":my<top?"Surface":"Y "+(TOP_BAND-MapLayerPolicy.BAND*Math.clamp((int)((my-top)/cell),0,BANDS-1))+" to "+(TOP_BAND-MapLayerPolicy.BAND*Math.clamp((int)((my-top)/cell),0,BANDS-1)+MapLayerPolicy.BAND-1);
-            double width=RenderUtil.textWidth(font,label,false)*.7+8;
-            MapMarkers.tag(g,font,label,sx-width-6,my-6,alpha);
+            MapMarkers.tag(g,font,label,sx-MapMarkers.tagWidth(font,label)-6,my-6,alpha);
         }
     }
     private void statusBar(GuiGraphicsExtractor g,double alpha){
         var player=maps.minecraft().player;
         String text=!maps.connected()?"Connect to a world to view explored terrain":WaypointManagerScreen.dimensionName(dimension)+" · "+layerName()+" · "+String.format(Locale.ROOT,zoom<1?"%.2fx":"%.1fx",zoom)+(player==null?"":" · You "+player.getBlockX()+", "+player.getBlockY()+", "+player.getBlockZ());
-        double width=RenderUtil.textWidth(font,text,false)*.75+14,left=x+w/2-width/2,top=y+h-21;
+        double width=textWidth(text)*.75+14,left=x+w/2-width/2,top=y+h-6-15*ui;
         if(module==null||module.scaleBar.getValue()){
             double blocks=niceLength(110/zoom),bar=blocks*zoom;String unit=blocks>=1000?(blocks/1000)+"km":(long)blocks+"m";
-            double barX=x+(module==null||module.toolbar.getValue()?127:10),barY=y+h-10;
+            double barX=x+(module==null||module.toolbar.getValue()?15+112*ui:10),barY=y+h-10;
             RenderUtil.line(g,barX,barY,barX+bar,barY,1.4,Theme.opacity(0xFFFFFFFF,alpha*.9));
             RenderUtil.line(g,barX,barY-3,barX,barY+3,1.4,Theme.opacity(0xFFFFFFFF,alpha*.9));RenderUtil.line(g,barX+bar,barY-3,barX+bar,barY+3,1.4,Theme.opacity(0xFFFFFFFF,alpha*.9));
-            RenderUtil.text(g,font,unit,barX+2,barY-10,.7,Theme.opacity(0xFFFFFFFF,alpha*.9));
+            text(g,unit,barX+2,barY-2-8*ui,.7,Theme.opacity(0xFFFFFFFF,alpha*.9));
         }
-        pill(g,left,top,width,15,alpha);
-        RenderUtil.text(g,font,text,left+7,top+4.5,.75,Theme.opacity(Theme.TEXT,alpha));
+        pill(g,left,top,width,15*ui,alpha);
+        text(g,text,left+7,top+4.5*ui,.75,Theme.opacity(Theme.TEXT,alpha));
     }
     private static double niceLength(double maximum){
         double power=Math.pow(10,Math.floor(Math.log10(maximum)));
@@ -359,8 +368,12 @@ public final class WorldMapScreen extends Screen {
     private void submitGoTo(){
         var parts=gotoBox.getValue().trim().split("[\\s,]+");
         try{
-            if(parts.length==2||parts.length==3){goTo(Double.parseDouble(parts[0]),Double.parseDouble(parts[parts.length-1]));toggleGoTo();}
-        }catch(NumberFormatException ignored){gotoBox.setTextColor(0xFFFF6B6B);}
+            if(parts.length==2||parts.length==3){
+                double wx=Double.parseDouble(parts[0]),wz=Double.parseDouble(parts[parts.length-1]);
+                if(Math.abs(wx)<=30_000_000&&Math.abs(wz)<=30_000_000){goTo(wx,wz);toggleGoTo();return;}
+            }
+        }catch(NumberFormatException ignored){}
+        gotoBox.setTextColor(0xFFFF6B6B);
     }
     private void openSettings(){
         var gui=Client.INSTANCE.getClickGui();
@@ -374,37 +387,37 @@ public final class WorldMapScreen extends Screen {
         return rows;
     }
     private void side(GuiGraphicsExtractor g,int mx,int my,double alpha){
-        double left=x+w-SIDE_WIDTH-5,top=y+5,height=h-10;
-        pill(g,left,top,SIDE_WIDTH,height,alpha);
-        RenderUtil.text(g,font,"Waypoints",left+10,top+8,1,Theme.opacity(Theme.TEXT,alpha));
-        double listTop=top+42,listHeight=height-42-30;
-        if(menu.isEmpty()){focusable(g,"search",left+7,top+19,SIDE_WIDTH-14,16,alpha,"Search waypoints",()->{setFocused(searchBox);searchBox.setFocused(true);});}
+        double left=x+w-sideWidth()-5,top=y+5,height=h-10;
+        pill(g,left,top,sideWidth(),height,alpha);
+        text(g,"Waypoints",left+10,top+6,1,Theme.opacity(Theme.TEXT,alpha));
+        double listTop=top+23+19*ui,listHeight=height-23-19*ui-11-19*ui;
+        if(menu.isEmpty()){focusable(g,"search",left+7,top+3+16*ui,sideWidth()-14,16,alpha,"Search waypoints",()->{setFocused(searchBox);searchBox.setFocused(true);});}
         var rows=sideRows();var player=maps.minecraft().player;
-        sideScroll=Math.clamp(sideScroll,0,Math.max(0,rows.size()*SIDE_ROW-listHeight));
+        sideScroll=Math.clamp(sideScroll,0,Math.max(0,rows.size()*sideRow()-listHeight));
         KeyboardNavigation.pushScrollRegion(b->sideScroll+=b.y()<listTop?b.y()-listTop:Math.max(0,b.y()+b.height()-listTop-listHeight));
-        RenderUtil.scissorPush(g,left,listTop,SIDE_WIDTH,listHeight);
+        RenderUtil.scissorPush(g,left,listTop,sideWidth(),listHeight);
         try{
-            if(rows.isEmpty()){RenderUtil.text(g,font,"No waypoints here",left+12,listTop+8,.8,Theme.opacity(Theme.SECONDARY,alpha));}
+            if(rows.isEmpty()){text(g,"No waypoints here",left+12,listTop+8,.8,Theme.opacity(Theme.SECONDARY,alpha));}
             for(int i=0;i<rows.size();i++){
-                double row=listTop+i*SIDE_ROW-sideScroll;
-                boolean shown=row+SIDE_ROW>=listTop&&row<=listTop+listHeight;
+                double row=listTop+i*sideRow()-sideScroll;
+                boolean shown=row+sideRow()>=listTop&&row<=listTop+listHeight;
                 if(!shown&&!KeyboardNavigation.collectingOffscreen()){continue;}
-                var p=rows.get(i);boolean hover=mx>=left+4&&mx<left+SIDE_WIDTH-4&&my>=row&&my<row+SIDE_ROW-1&&my>=listTop&&my<listTop+listHeight;
-                if(hover){RenderUtil.drawRoundedRect(g,left+4,row,SIDE_WIDTH-8,SIDE_ROW-1,5,0x18FFFFFF);}
+                var p=rows.get(i);boolean hover=mx>=left+4&&mx<left+sideWidth()-4&&my>=row&&my<row+sideRow()-1&&my>=listTop&&my<listTop+listHeight;
+                if(hover){RenderUtil.drawRoundedRect(g,left+4,row,sideWidth()-8,sideRow()-1,5,0x18FFFFFF);}
                 double fade=p.visible()?alpha:alpha*.45;
-                MapMarkers.waypoint(g,font,p,left+17,row+12.5,11,fade);
-                RenderUtil.text(g,font,RenderUtil.ellipsize(font,p.name(),150),left+30,row+4,.85,Theme.opacity(Theme.TEXT,fade));
+                MapMarkers.waypoint(g,font,p,left+17,row+sideRow()/2-.5,11,fade);
+                text(g,RenderUtil.ellipsize(font,p.name(),150*ui/textFactor()),left+30,row+4*ui,.85,Theme.opacity(Theme.TEXT,fade));
                 String where=p.x()+", "+p.y()+", "+p.z();
                 if(player!=null&&p.dimension().equals(maps.dimension())){double m=player.position().distanceTo(new Vec3(p.x()+.5,p.y()+.5,p.z()+.5));where+=" · "+(m>=1000?String.format(Locale.ROOT,"%.1fkm",m/1000):Math.round(m)+"m");}
-                RenderUtil.text(g,font,where,left+30,row+14.5,.7,Theme.opacity(Theme.SECONDARY,fade));
-                hits.add(new Hit(left+4,Math.max(row,listTop),SIDE_WIDTH-8,Math.min(row+SIDE_ROW-1,listTop+listHeight)-Math.max(row,listTop),()->goTo(p.x()+.5,p.z()+.5),()->open(mx,my,waypointItems(p))));
-                if(menu.isEmpty()){double itemX=left-MENU_WIDTH;focusable(g,p.id(),left+4,row,SIDE_WIDTH-8,SIDE_ROW-1,alpha,p.name()+", waypoint actions",()->{goTo(p.x()+.5,p.z()+.5);open(itemX,row,waypointItems(p));});}
+                text(g,where,left+30,row+14.5*ui,.7,Theme.opacity(Theme.SECONDARY,fade));
+                hits.add(new Hit(left+4,Math.max(row,listTop),sideWidth()-8,Math.min(row+sideRow()-1,listTop+listHeight)-Math.max(row,listTop),()->goTo(p.x()+.5,p.z()+.5),()->open(mx,my,waypointItems(p))));
+                if(menu.isEmpty()){double itemX=left-menuWidth();focusable(g,p.id(),left+4,row,sideWidth()-8,sideRow()-1,alpha,p.name()+", waypoint actions",()->{goTo(p.x()+.5,p.z()+.5);open(itemX,row,waypointItems(p));});}
                 if(!shown){continue;}
             }
         }finally{RenderUtil.scissorPop(g);KeyboardNavigation.popScrollRegion();}
-        double foot=top+height-25,half=(SIDE_WIDTH-20-4)/2.0;
-        button(g,left+10,foot,half,19,"Add here",null,false,mx,my,alpha,()->{var player2=maps.minecraft().player;if(player2!=null){add(player2.getX(),player2.getZ());}});
-        button(g,left+10+half+4,foot,half,19,"Manager",null,false,mx,my,alpha,()->minecraft.gui.setScreen(new WaypointManagerScreen(this,maps)));
+        double foot=top+height-6-19*ui,half=(sideWidth()-20-4)/2.0;
+        button(g,left+10,foot,half,19*ui,"Add here",null,false,mx,my,alpha,()->{var player2=maps.minecraft().player;if(player2!=null){add(player2.getX(),player2.getZ());}});
+        button(g,left+10+half+4,foot,half,19*ui,"Manager",null,false,mx,my,alpha,()->minecraft.gui.setScreen(new WaypointManagerScreen(this,maps)));
     }
 
     @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float delta){ }
@@ -413,7 +426,7 @@ public final class WorldMapScreen extends Screen {
         g.pose().pushMatrix();g.pose().translate((float)(x+w/2),(float)(y+h/2));g.pose().scale((float)displayScale,(float)displayScale);g.pose().translate((float)(-x-w/2),(float)(-y-h/2));
         navigation.begin();try{draw(g,(int)localX(mx),(int)localY(my),alpha);}finally{navigation.end();g.pose().popMatrix();}
         boolean showSearch=sideOpen;searchBox.setVisible(showSearch);
-        if(showSearch){searchBox.setX((int)(x+w-SIDE_WIDTH+8));searchBox.setY((int)(y+29));RenderUtil.drawRoundedRect(g,x+w-SIDE_WIDTH+2,y+24,SIDE_WIDTH-14,16,5,0x18FFFFFF);}
+        if(showSearch){searchBox.setX((int)(x+w-sideWidth()+8));searchBox.setY((int)(y+13+16*ui));searchBox.setWidth((int)sideWidth()-24);RenderUtil.drawRoundedRect(g,x+w-sideWidth()+2,y+8+16*ui,sideWidth()-14,16,5,0x18FFFFFF);}
         gotoBox.setX((int)(x+w/2-62));gotoBox.setY((int)(y+(panel?23:7)+35));
         if(gotoBox.isVisible()){RenderUtil.drawRoundedRect(g,x+w/2-70,y+(panel?23:7)+30,140,16,5,Theme.opacity(Theme.SURFACE,.92));}
         super.extractRenderState(g,mx,my,delta);
@@ -439,7 +452,7 @@ public final class WorldMapScreen extends Screen {
         boolean themed=module==null||module.backdrop.getValue()==WorldMapModule.Backdrop.THEME;
         MapCanvas.draw(g,maps,dimension,centerX,centerZ,x,y,w,h,zoom,0,false,false,alpha,viewMode,caveY,false,false,themed,false);
         overlay(g,mx,my,alpha);
-        if(panel){RenderUtil.drawRoundedRect(g,x,y,w,19,4,Theme.SURFACE);RenderUtil.text(g,font,"World map · drag to move",x+8,y+6,.75,Theme.TEXT);}
+        if(panel){RenderUtil.drawRoundedRect(g,x,y,w,19,4,Theme.SURFACE);text(g,"World map · drag to move",x+8,y+6,.75,Theme.TEXT);}
         cursorInfo(g,mx,my,alpha);
         topRight(g,mx,my,alpha);
         strip(g,mx,my,alpha);
@@ -482,7 +495,7 @@ public final class WorldMapScreen extends Screen {
     @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){
         mx=localX(mx);my=localY(my);if(!inside(mx,my)){return false;}
         menu=List.of();
-        if(sideOpen&&mx>=x+w-SIDE_WIDTH-5){sideScroll=Math.max(0,sideScroll-vertical*SIDE_ROW);return true;}
+        if(sideOpen&&mx>=x+w-sideWidth()-5){sideScroll=Math.max(0,sideScroll-vertical*sideRow());return true;}
         var window=minecraft.getWindow();
         if(com.mojang.blaze3d.platform.InputConstants.isKeyDown(window,340)||com.mojang.blaze3d.platform.InputConstants.isKeyDown(window,344)){
             viewMode=MapLayerPolicy.Mode.CAVE;

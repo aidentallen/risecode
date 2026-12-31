@@ -144,7 +144,7 @@ public final class CosmeticsEditor extends UIComponent {
     }
     @Override public void render(GuiGraphicsExtractor g,Font font,double mx,double my,double dt,double alpha){
         advancePreview(dt);
-        previewTime+=Math.min(.05,Math.max(0,dt));double gap=4,header=48,footer=43;
+        double gap=4,header=48,footer=43;
         search.setBounds(x,y,width*.43-2,20);search.render(g,font,mx,my,dt,alpha);
         top.get(1).setBounds(x+width*.43,y,width*.28-2,20);top.get(2).setBounds(x+width*.71,y,width*.29,20);
         top.get(0).setBounds(x,y+24,width*.48-2,20);top.get(3).setBounds(x+width*.48,y+24,width*.52,20);

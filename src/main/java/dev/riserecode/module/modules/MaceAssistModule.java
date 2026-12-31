@@ -69,7 +69,7 @@ public final class MaceAssistModule extends Module {
     private void update(UpdateEvent event) {
         LocalPlayer player = minecraft.player;
         if (player == null || minecraft.level == null || minecraft.gameMode == null || !player.isAlive() || player.isSpectator() || minecraft.gui.screen() != null) { stopAll(); return; }
-        if (launchRequested) { launchRequested = false; if (launch == Launch.IDLE && slotOf(player, Items.WIND_CHARGE) >= 0) { launch = Launch.AIM; launchTicks = 0; } }
+        if (launchRequested) { launchRequested = false; if (launch == Launch.IDLE && slotOf(player, Items.WIND_CHARGE) >= 0) { release(); launch = Launch.AIM; launchTicks = 0; } }
         if (launch != Launch.IDLE) { windLaunch(player); return; }
         if (!smash.getValue()) { stopAll(); return; }
         boolean falling = !player.onGround() && !player.isFallFlying() && player.getDeltaMovement().y < 0;
@@ -80,7 +80,7 @@ public final class MaceAssistModule extends Module {
         target = TargetUtil.bestTarget(player, friends, options).orElse(null);
         if (target == null) { release(); return; }
         if (aim.getValue()) {
-            if (lease == null) { lease = rotations.acquire(this, 60); }
+            if (lease == null) { lease = rotations.acquire(this, 60, RotationManager.Release.KEEP); }
             var mode = player.distanceToSqr(target) < 100 ? RotationManager.Mode.SNAPPY : RotationManager.Mode.SMOOTH;
             lease.request(RotationManager.towardEntity(player, target), mode, aimSpeed.getValue());
         }
@@ -92,8 +92,9 @@ public final class MaceAssistModule extends Module {
             selection.select(breakShield ? axe : mace);
         }
         var victim = target;
-        // After an axe hit the mace is not recharged, so the follow-up smash ignores the cooldown.
-        var policy = new AttackManager.Policy(2, 8, !(breakShield || shieldCombo.getValue()));
+        // Swapping to the mace restarts the attack cooldown, and a fall is shorter than that. The smash bonus does not
+        // depend on the cooldown, so neither the smash nor the shield hit waits for it.
+        var policy = new AttackManager.Policy(2, 8, false);
         action = () -> {
             if (!(breakShield ? player.getMainHandItem().is(ItemTags.AXES) : player.getMainHandItem().is(Items.MACE))) { return; }
             if (!breakShield && (!MaceItem.canSmashAttack(player) || player.fallDistance < minFall.getValue())) { return; }
