@@ -20,6 +20,14 @@ def gh(*arguments, binary=False):
 def api(path):
     return json.loads(gh('api', path))
 
+def find_release(tag):
+    """The lookup by tag never returns drafts, so search the list of releases as well."""
+    try:
+        return api('repos/'+REPOSITORY+'/releases/tags/'+tag)
+    except subprocess.CalledProcessError as error:
+        if b'404' not in error.stderr: raise
+    return next((entry for entry in api('repos/'+REPOSITORY+'/releases?per_page=100') if entry['tag_name'] == tag), None)
+
 def asset_matches(remote, path):
     expected = hashlib.sha256(path.read_bytes()).hexdigest()
     if remote['size'] != path.stat().st_size: return False
@@ -100,16 +108,14 @@ def main():
         raise RuntimeError('Sign in as the repository owner first')
     reports = []
     for release in plan:
-        tag = release['tag']; endpoint = 'repos/'+REPOSITORY+'/releases/tags/'+tag
+        tag = release['tag']
         # Release creation must reference an already-pushed, recovered source tag.
         verify_tag(tag, None if args.historical_migration else release['sourceCommit'])
-        try:
-            remote = api(endpoint)
-        except subprocess.CalledProcessError as error:
-            if b'404' not in error.stderr: raise
+        remote = find_release(tag)
+        if remote is None:
             gh('release', 'create', tag, '--repo', REPOSITORY, '--verify-tag',
                '--title', release['title'], '--notes-file', release['notes'], '--draft', '--latest=false')
-            remote = api(endpoint)
+            remote = find_release(tag)
         existing = {asset['name']: asset for asset in remote['assets']}
         for value in release['assets']:
             path = Path(value)
@@ -121,7 +127,7 @@ def main():
                     raise RuntimeError('Missing asset on already published release: '+tag)
                 gh('release', 'upload', tag, str(path), '--repo', REPOSITORY)
                 print('Uploaded', tag, path.name, flush=True)
-        remote = api(endpoint); existing = {asset['name']: asset for asset in remote['assets']}
+        remote = find_release(tag); existing = {asset['name']: asset for asset in remote['assets']}
         if not (set(existing) == {Path(p).name for p in release['assets']}):
             raise RuntimeError('Unexpected release assets: '+tag)
         for value in release['assets']:
@@ -132,8 +138,9 @@ def main():
             raise RuntimeError('Release notes differ: '+tag)
         if remote['draft']:
             gh('release', 'edit', tag, '--repo', REPOSITORY, '--draft=false',
+               '--prerelease='+('true' if '-' in release['version'] else 'false'),
                '--latest='+('true' if release['version']=='0.9.2' else 'false'))
-        published = api(endpoint)
+        published = find_release(tag)
         if not (not published['draft']):
             raise RuntimeError('Release verification failed')
         reports.append({'tag':tag,'url':published['html_url'],'assets':[
